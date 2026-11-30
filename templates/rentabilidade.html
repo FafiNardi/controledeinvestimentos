@@ -1246,8 +1246,8 @@ function renderMes(){
         placeholder="${moedaHint}"
         title="${l.final_estimado && l.tem_mov ? 'Mês ainda não fechado. Enquanto não preencher, usamos o saldo anterior só por baixo dos panos pra calcular a rentabilidade — sem mostrar esse número aqui, já que numa renda variável ele pode ficar bem diferente do valor real.' : ''}"
         ${dis} onfocus="this.select()" onchange="mov(${l.ativo_id},'valor_final',this.value)"></td>
-      <td class="${classePct(l.rent)}">${PCT(l.rent)}</td>
-      <td>${pesoBarHTML(l.peso)}</td>
+      <td data-col="rent" class="${classePct(l.rent)}">${PCT(l.rent)}</td>
+      <td data-col="peso">${pesoBarHTML(l.peso)}</td>
       <td>${EDIT?`<button class="del" title="excluir ativo e todo o histórico" onclick="delAtivo(${l.ativo_id})">×</button>`:''}</td>
     </tr>`;
   }).join('');
@@ -1719,8 +1719,11 @@ function atualizarColunasCalculadas(){
   document.querySelectorAll('#rows tr[data-ativo-id]').forEach(tr=>{
     const l = porAtivo[parseInt(tr.dataset.ativoId)];
     if(!l) return;
-    const tds = tr.querySelectorAll('td');
-    const tdRent = tds[9], tdPeso = tds[10];
+    // busca pelas células por atributo, não por posição (tds[9]/tds[10]) — um índice fixo
+    // quebra toda vez que uma coluna nova é adicionada/reordenada (foi exatamente o bug que
+    // fez "Valor final" sumir, substituído pela barra de peso, depois da coluna de JCP entrar
+    // no meio do caminho)
+    const tdRent = tr.querySelector('[data-col="rent"]'), tdPeso = tr.querySelector('[data-col="peso"]');
     if(tdRent){ tdRent.className = classePct(l.rent); tdRent.textContent = PCT(l.rent); }
     if(tdPeso){ tdPeso.innerHTML = pesoBarHTML(l.peso); }
   });

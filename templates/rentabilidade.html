@@ -210,7 +210,7 @@
   .detalhe-box .stats{padding:0 0 16px}
   .detalhe-box .chartbox{padding:14px 14px 8px}
   .detalhe-box table{font-size:12px}
-  .hist-3col{display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr;gap:16px}
+  .hist-3col{display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr 1fr;gap:16px}
   .hist-3col table{width:100%}
   .hist-3col tbody{display:block;max-height:220px;overflow-y:auto}
   .hist-3col thead,.hist-3col tbody tr{display:table;width:100%;table-layout:fixed}
@@ -282,9 +282,10 @@
         <th style="cursor:pointer;user-select:none;text-align:center" onclick="toggleOrdem('nome')" id="thAtivo">Ativo <span id="ordArrNome" style="color:var(--accent);font-size:10px"></span></th>
         <th style="cursor:pointer;user-select:none;text-align:center" onclick="toggleOrdem('classe')" id="thClasse">Classe <span id="ordArrClasse" style="color:var(--accent);font-size:10px"></span></th>
         <th style="text-align:center">Valor base</th><th style="text-align:center">Aporte (+)</th><th style="text-align:center">Resgate (−)</th>
-        <th style="text-align:center">Proventos</th>
+        <th style="text-align:center" title="Dividendo pago por ação, isento de IR">Dividendos</th>
+        <th style="text-align:center" title="Juros sobre Capital Próprio recebido nesse ativo nesse mês — sofre 15% de IR retido na fonte (dividendo é isento)">JCP</th>
+        <th style="text-align:center" title="Rendimento mensal distribuído por FII, isento de IR — linha diferente de Dividendos na declaração">Rend. FII</th>
         <th style="text-align:center" title="Remuneração líquida de empréstimo de ações (aluguel/BTC) recebida nesse ativo nesse mês">Aluguel</th>
-        <th style="text-align:center" title="Juros sobre Capital Próprio recebido nesse ativo nesse mês — separado de Proventos porque pro Imposto de Renda são tributados diferente (JCP tem 15% de IR retido na fonte; dividendo é isento)">JCP</th>
         <th style="text-align:center">Valor final</th><th style="text-align:center">Rent. mês</th><th style="text-align:center">Peso</th><th></th>
       </tr></thead>
       <tbody id="rows"></tbody>
@@ -471,21 +472,27 @@
         </table>
       </div>
       <div>
-        <h4 style="margin:0 0 6px;color:var(--txt);font-size:12.5px">💰 Proventos</h4>
+        <h4 style="margin:0 0 6px;color:var(--txt);font-size:12.5px">💰 Dividendos</h4>
         <table class="resumo-tab"><thead><tr><th style="text-align:left">Data</th><th>Valor</th></tr></thead>
           <tbody id="detProventosRows"></tbody>
-        </table>
-      </div>
-      <div>
-        <h4 style="margin:0 0 6px;color:var(--txt);font-size:12.5px">🏦 Aluguel</h4>
-        <table class="resumo-tab"><thead><tr><th style="text-align:left">Data</th><th>Valor</th></tr></thead>
-          <tbody id="detAluguelRows"></tbody>
         </table>
       </div>
       <div>
         <h4 style="margin:0 0 6px;color:var(--txt);font-size:12.5px">🏷️ JCP</h4>
         <table class="resumo-tab"><thead><tr><th style="text-align:left">Data</th><th>Valor</th></tr></thead>
           <tbody id="detJcpRows"></tbody>
+        </table>
+      </div>
+      <div>
+        <h4 style="margin:0 0 6px;color:var(--txt);font-size:12.5px">🏠 Rendimento FII</h4>
+        <table class="resumo-tab"><thead><tr><th style="text-align:left">Data</th><th>Valor</th></tr></thead>
+          <tbody id="detRendFiiRows"></tbody>
+        </table>
+      </div>
+      <div>
+        <h4 style="margin:0 0 6px;color:var(--txt);font-size:12.5px">🏦 Aluguel</h4>
+        <table class="resumo-tab"><thead><tr><th style="text-align:left">Data</th><th>Valor</th></tr></thead>
+          <tbody id="detAluguelRows"></tbody>
         </table>
       </div>
     </div>
@@ -719,14 +726,15 @@ function desmarcarTodasClasses(){
   salvarSelecaoProv();
   renderProventosClasse();
 }
-// valor gerado por uma linha (ativo x mês): 'proventos' é só o dividendo/rendimento de FII pago
-// à parte (JCP e aluguel têm campo próprio, não entram aqui); 'rendimento' soma também o quanto
-// o saldo cresceu além do que foi aportado — pega o ganho que fica embutido no saldo (típico de
-// Caixa/Renda Fixa, que raramente distribuem provento à parte: o "juro" delas normalmente é só
-// o saldo subindo sozinho).
+// valor gerado por uma linha (ativo x mês): 'proventos' aqui é dividendo de ação + rendimento
+// de FII somados (JCP e aluguel têm campo e total próprios, não entram nessa visão geral);
+// 'rendimento' soma também o quanto o saldo cresceu além do que foi aportado — pega o ganho que
+// fica embutido no saldo (típico de Caixa/Renda Fixa, que raramente distribuem provento à parte:
+// o "juro" delas normalmente é só o saldo subindo sozinho).
 function valorLinhaProv(l, metrica){
-  if(metrica==='rendimento') return (l.final||0) + (l.resgate||0) + (l.proventos||0) - (l.base||0) - (l.aporte||0);
-  return l.proventos||0;
+  const dividendoEFii = (l.proventos||0) + (l.rendimento_fii||0);
+  if(metrica==='rendimento') return (l.final||0) + (l.resgate||0) + dividendoEFii - (l.base||0) - (l.aporte||0);
+  return dividendoEFii;
 }
 // soma por mês, quebrado por ativo — junta o histórico completo (DATA.meses) com cada ativo
 function provPorMesEAtivo(metrica){
@@ -874,7 +882,9 @@ function renderProventosClasse(){
 
 function dividendoNoPeriodo(fatia){
   if(!fatia.length) return 0;
-  const totalDiv = fatia.reduce((s,h)=>s+(h.proventos||0),0);
+  // combina dividendo de ação + rendimento de FII — é o mesmo número combinado que os
+  // outros cards gerais já mostravam antes de virarem campos separados
+  const totalDiv = fatia.reduce((s,h)=>s+(h.proventos||0)+(h.rendimento_fii||0),0);
   const totalAportes = fatia.reduce((s,h)=>s+(h.aporte||0),0);
   const investido = fatia[0].base + totalAportes;
   return investido ? (totalDiv/investido*100) : 0;
@@ -889,7 +899,8 @@ function abrirDetalheAtivo(ativoId){
   // percorre todo o historico (todos os meses computados) coletando só os períodos
   // em que este ativo esteve ativo, na ordem cronológica
   const chaves = Object.keys(DATA.meses).sort();
-  let acum = 1, primeiraBase = null, totalAportes = 0, totalResgates = 0, totalDividendos = 0, totalAluguel = 0, totalJcp = 0;
+  let acum = 1, primeiraBase = null, totalAportes = 0, totalResgates = 0, totalDividendos = 0,
+      totalAluguel = 0, totalJcp = 0, totalRendimentoFii = 0;
   const historico = [];
   chaves.forEach(k=>{
     const mes = DATA.meses[k];
@@ -899,13 +910,16 @@ function abrirDetalheAtivo(ativoId){
     if(primeiraBase===null) primeiraBase = linha.base;
     totalAportes += linha.aporte||0;
     totalResgates += linha.resgate||0;
-    totalDividendos += linha.proventos||0;
+    // "Total em dividendos" combina ação + FII — mesmo critério do card geral da tela
+    totalDividendos += (linha.proventos||0) + (linha.rendimento_fii||0);
     totalAluguel += linha.aluguel||0;
     totalJcp += linha.jcp||0;
+    totalRendimentoFii += linha.rendimento_fii||0;
     if(linha.rent!=null) acum *= (1+linha.rent);
     historico.push({periodo:k, base:linha.base, aporte:linha.aporte, resgate:linha.resgate,
-                     proventos:linha.proventos, aluguel:linha.aluguel, jcp:linha.jcp, final:linha.final, rent:linha.rent, acumulado:acum-1,
-                     final_estimado:linha.final_estimado});
+                     proventos:linha.proventos, aluguel:linha.aluguel, jcp:linha.jcp,
+                     rendimento_fii:linha.rendimento_fii, final:linha.final, rent:linha.rent,
+                     acumulado:acum-1, final_estimado:linha.final_estimado});
   });
   // "Total investido" é o dinheiro que ainda está no ativo (aportes menos resgates) — não a soma
   // bruta de tudo que já entrou, senão um fundo tipo caixa (várias entradas e saídas ao longo dos
@@ -934,10 +948,11 @@ function abrirDetalheAtivo(ativoId){
     <div class="stat" title="Tudo que voltou (resgates + saldo atual) menos tudo que foi aplicado (base inicial + aportes)"><div class="k">Retorno em R$</div><div class="v ${ganhoReais>=0?'pos':'neg'}">${historico.length?BRL(ganhoReais):'—'}</div></div>
     <div class="stat" title="Retorno em R$ dividido pelo total aplicado — a conta simples, sem capitalização mês a mês"><div class="k">Retorno % s/ aplicado</div><div class="v ${pctSimples!=null&&pctSimples>=0?'pos':'neg'}">${pctSimples!=null?pctSimples.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%':'—'}</div></div>
     <div class="stat"><div class="k">Total investido</div><div class="v">${BRL(totalInvestido)}</div></div>
-    <div class="stat"><div class="k">Total em dividendos</div><div class="v">${BRL(totalDividendos)}</div></div>
+    <div class="stat" title="Dividendo de ação + rendimento de FII somados"><div class="k">Total em dividendos</div><div class="v">${BRL(totalDividendos)}</div></div>
     <div class="stat"><div class="k">% dividendo s/ investido</div><div class="v" style="color:var(--accent)">${pctDividendo.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})}%</div></div>
     <div class="stat" title="Remuneração líquida acumulada de empréstimo de ações (aluguel/BTC) nesse ativo"><div class="k">Total em aluguel</div><div class="v">${BRL(totalAluguel)}</div></div>
     <div class="stat" title="JCP recebido nesse ativo — tributado na fonte (15% de IR), diferente de dividendo (isento)"><div class="k">Total em JCP</div><div class="v">${BRL(totalJcp)}</div></div>
+    <div class="stat" title="Rendimento de FII recebido nesse ativo — já somado dentro de 'Total em dividendos' acima; aqui é só a parte que veio de FII, isolada"><div class="k">Total em Rend. FII</div><div class="v">${BRL(totalRendimentoFii)}</div></div>
   `;
 
   DET_HISTORICO = historico;
@@ -970,8 +985,9 @@ function renderizarOperacoesAtivo(){
   mkTabela('detAportesRows', mkLista('aporte'), 'aporte');
   mkTabela('detResgatesRows', mkLista('resgate'), 'resgate');
   mkTabela('detProventosRows', mkLista('proventos'), 'proventos');
-  mkTabela('detAluguelRows', mkLista('aluguel'), 'aluguel');
   mkTabela('detJcpRows', mkLista('jcp'), 'jcp');
+  mkTabela('detRendFiiRows', mkLista('rendimento_fii'), 'rendimento_fii');
+  mkTabela('detAluguelRows', mkLista('aluguel'), 'aluguel');
 }
 
 function mudarJanelaDetalhe(v){
@@ -1173,7 +1189,7 @@ function renderMes(){
   const md = mesData(ANO,MES);
   const dis = EDIT ? '' : 'disabled';
   if(!DATA.ativos.length){
-    tb.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:26px;color:var(--muted)">
+    tb.innerHTML = `<tr><td colspan="14" style="text-align:center;padding:26px;color:var(--muted)">
       Nenhum ativo ainda — adicione o primeiro abaixo (ex.: Fundo DI, Ações, IPCA+...).</td></tr>`;
     return;
   }
@@ -1186,7 +1202,7 @@ function renderMes(){
   if(md){
     linhas = md.linhas.filter(l=>l.mostrar!==false);
   } else if(Object.keys(DATA.meses).length===0){
-    linhas = DATA.ativos.map(a=>({ativo_id:a.id,nome:a.nome,base:0,aporte:0,resgate:0,proventos:0,aluguel:0,jcp:0,final:0,rent:null,peso:0,tem_mov:false}));
+    linhas = DATA.ativos.map(a=>({ativo_id:a.id,nome:a.nome,base:0,aporte:0,resgate:0,proventos:0,aluguel:0,jcp:0,rendimento_fii:0,final:0,rent:null,peso:0,tem_mov:false}));
   } else {
     linhas = [];
   }
@@ -1196,7 +1212,7 @@ function renderMes(){
     linhas = [...linhas].sort((a,b)=>chave(a).localeCompare(chave(b),'pt-BR')*ORD_DIR);
   }
   if(!linhas.length){
-    tb.innerHTML = `<tr><td colspan="13" style="text-align:center;padding:20px;color:var(--muted)">
+    tb.innerHTML = `<tr><td colspan="14" style="text-align:center;padding:20px;color:var(--muted)">
       Nenhum ativo ${FILTRO_CLASSE ? 'dessa classe' : 'ativo'} neste mês.</td></tr>`;
     return;
   }
@@ -1223,8 +1239,9 @@ function renderMes(){
       <td><input value="${l.aporte?BRL(l.aporte):''}" placeholder="${moedaHint}" ${dis} onfocus="this.select()" onchange="mov(${l.ativo_id},'aporte',this.value)"></td>
       <td><input value="${l.resgate?BRL(l.resgate):''}" placeholder="${moedaHint}" ${dis} onfocus="this.select()" onchange="mov(${l.ativo_id},'resgate',this.value)"></td>
       <td><input value="${l.proventos?BRL(l.proventos):''}" placeholder="${moedaHint}" ${dis} onfocus="this.select()" onchange="mov(${l.ativo_id},'proventos',this.value)"></td>
-      <td><input value="${l.aluguel?BRL(l.aluguel):''}" placeholder="${moedaHint}" ${dis} onfocus="this.select()" onchange="mov(${l.ativo_id},'aluguel',this.value)"></td>
       <td><input value="${l.jcp?BRL(l.jcp):''}" placeholder="${moedaHint}" ${dis} onfocus="this.select()" onchange="mov(${l.ativo_id},'jcp',this.value)"></td>
+      <td><input value="${l.rendimento_fii?BRL(l.rendimento_fii):''}" placeholder="${moedaHint}" ${dis} onfocus="this.select()" onchange="mov(${l.ativo_id},'rendimento_fii',this.value)"></td>
+      <td><input value="${l.aluguel?BRL(l.aluguel):''}" placeholder="${moedaHint}" ${dis} onfocus="this.select()" onchange="mov(${l.ativo_id},'aluguel',this.value)"></td>
       <td><input value="${l.tem_mov && !l.final_estimado?BRL(l.final):''}"
         placeholder="${moedaHint}"
         title="${l.final_estimado && l.tem_mov ? 'Mês ainda não fechado. Enquanto não preencher, usamos o saldo anterior só por baixo dos panos pra calcular a rentabilidade — sem mostrar esse número aqui, já que numa renda variável ele pode ficar bem diferente do valor real.' : ''}"
@@ -1385,10 +1402,12 @@ function renderResumo(){
       ()=>''],
     ['Dividendos', i=>{const m=mesData(ANO,i);return m?BRL(m.dividendos):'—';},
       ()=>{const t=MESES.reduce((s,_,i)=>{const m=mesData(ANO,i+1);return s+(m?m.dividendos:0);},0);return BRL(t);}],
-    ['Aluguel', i=>{const m=mesData(ANO,i);return m?BRL(m.aluguel):'—';},
-      ()=>{const t=MESES.reduce((s,_,i)=>{const m=mesData(ANO,i+1);return s+(m?(m.aluguel||0):0);},0);return BRL(t);}],
     ['JCP', i=>{const m=mesData(ANO,i);return m?BRL(m.jcp):'—';},
       ()=>{const t=MESES.reduce((s,_,i)=>{const m=mesData(ANO,i+1);return s+(m?(m.jcp||0):0);},0);return BRL(t);}],
+    ['Rendimento FII', i=>{const m=mesData(ANO,i);return m?BRL(m.rendimento_fii):'—';},
+      ()=>{const t=MESES.reduce((s,_,i)=>{const m=mesData(ANO,i+1);return s+(m?(m.rendimento_fii||0):0);},0);return BRL(t);}],
+    ['Aluguel', i=>{const m=mesData(ANO,i);return m?BRL(m.aluguel):'—';},
+      ()=>{const t=MESES.reduce((s,_,i)=>{const m=mesData(ANO,i+1);return s+(m?(m.aluguel||0):0);},0);return BRL(t);}],
     ['Geração de caixa', i=>{const m=mesData(ANO,i);return m&&m.tem_dado?BRL(m.geracao_caixa):'—';},
       ()=>{const t=MESES.reduce((s,_,i)=>{const m=mesData(ANO,i+1);return s+(m?m.geracao_caixa:0);},0);return BRL(t);}],
     ['Ger. caixa + prov.', i=>{const m=mesData(ANO,i);return m&&m.tem_dado?BRL(m.geracao_total):'—';},

@@ -202,6 +202,12 @@ class RentMov(db.Model):
     # ANTERIORES à criação desse campo continuam com JCP misturado dentro de "proventos" —
     # não tem como separar retroativamente o que já foi lançado sem essa distinção.
     jcp = db.Column(db.Float, default=0)
+    # Rendimento mensal distribuído por FII — também separado de "proventos" (que fica só
+    # dividendo de ação) pelo mesmo motivo do JCP: embora dividendo e rendimento de FII sejam
+    # os dois isentos de IR, entram em linhas diferentes da ficha de Rendimentos Isentos da
+    # declaração (dividendo tem código próprio; FII tem o dele). Lançamentos ANTERIORES a
+    # esse campo continuam com o valor de FII misturado dentro de "proventos".
+    rendimento_fii = db.Column(db.Float, default=0)
     # SEM default=0 de propósito: precisa dar pra distinguir "usuário lançou 0
     # porque a posição zerou de verdade" de "usuário ainda não fechou o mês e
     # não mexeu nesse campo". Com default=0, um mês com só aporte/proventos
@@ -1673,7 +1679,7 @@ def rent_compute(cid):
     for (y, mth) in serie:
         linhas = []
         tot = {"base": 0.0, "aporte": 0.0, "resgate": 0.0,
-               "proventos": 0.0, "aluguel": 0.0, "jcp": 0.0, "final": 0.0}
+               "proventos": 0.0, "aluguel": 0.0, "jcp": 0.0, "rendimento_fii": 0.0, "final": 0.0}
         geracao_caixa = 0.0   # rendimento puro dos fundos caixa/DI no mês
         tem_dado = False
         for a in ativos:
@@ -1690,6 +1696,7 @@ def rent_compute(cid):
             prov = (mv.proventos if mv else 0) or 0
             aluguel = (mv.aluguel if mv else 0) or 0
             jcp = (mv.jcp if mv else 0) or 0
+            rend_fii = (mv.rendimento_fii if mv else 0) or 0
             final = (mv.valor_final if mv else None)
             if mv:
                 tem_dado = True
@@ -1705,7 +1712,7 @@ def rent_compute(cid):
             rent = None
             denom = base + aporte
             if denom:
-                rent = (final + resgate + prov + aluguel + jcp) / denom - 1
+                rent = (final + resgate + prov + aluguel + jcp + rend_fii) / denom - 1
             # decide se o ativo aparece na lista deste mês:
             #  - aparece se teve lançamento, se ainda tem saldo, ou se nunca começou
             #  - some se foi encerrado (saldo 0, sem lançamento, mas já operou antes)
@@ -1716,6 +1723,7 @@ def rent_compute(cid):
             linhas.append({"ativo_id": a.id, "nome": a.nome, "base": base,
                            "aporte": aporte, "resgate": resgate,
                            "proventos": prov, "aluguel": aluguel, "jcp": jcp,
+                           "rendimento_fii": rend_fii,
                            "final": final, "rent": rent,
                            "tem_mov": bool(mv), "mostrar": mostrar,
                            "final_estimado": estimado})
@@ -1724,6 +1732,7 @@ def rent_compute(cid):
             tot["base"] += base; tot["aporte"] += aporte
             tot["resgate"] += resgate; tot["proventos"] += prov
             tot["aluguel"] += aluguel; tot["jcp"] += jcp
+            tot["rendimento_fii"] += rend_fii
             tot["final"] += final
             # geração de caixa = rendimento do ativo (só p/ fundos caixa/DI) — "not estimado"
             # é necessário: num mês ainda não fechado, final=base (placeholder), então a conta
@@ -1736,18 +1745,23 @@ def rent_compute(cid):
         rent_cart = None
         denom = tot["base"] + tot["aporte"]
         if denom:
-            rent_cart = (tot["final"] + tot["resgate"] + tot["proventos"] + tot["aluguel"] + tot["jcp"]) / denom - 1
+            rent_cart = (tot["final"] + tot["resgate"] + tot["proventos"] + tot["aluguel"]
+                         + tot["jcp"] + tot["rendimento_fii"]) / denom - 1
         if rent_cart is not None and tem_dado:
             acum *= (1 + rent_cart)
         for ln in linhas:
             ln["peso"] = (ln["final"] / tot["final"]) if tot["final"] else 0
         out_meses[f"{y}-{mth:02d}"] = {
             "ano": y, "mes": mth, "linhas": linhas,
-            "patrimonio": tot["final"], "aportes": tot["aporte"],
-            "resgates": tot["resgate"], "dividendos": tot["proventos"],
-            "aluguel": tot["aluguel"], "jcp": tot["jcp"],
+            "patrimonio": tot["final"], "aportes": tot["aporte"], "resgates": tot["resgate"],
+            # "dividendos" fica o total combinado (dividendo de ação + rendimento de FII) —
+            # é o número que os cards/gráficos gerais já mostravam antes dessa separação
+            # existir, então continuam somando os dois sem precisar mudar nada na exibição
+            "dividendos": tot["proventos"] + tot["rendimento_fii"],
+            "aluguel": tot["aluguel"], "jcp": tot["jcp"], "rendimento_fii": tot["rendimento_fii"],
             "geracao_caixa": geracao_caixa if tem_dado else 0,
-            "geracao_total": (geracao_caixa + tot["proventos"] + tot["aluguel"] + tot["jcp"]) if tem_dado else 0,
+            "geracao_total": (geracao_caixa + tot["proventos"] + tot["aluguel"]
+                              + tot["jcp"] + tot["rendimento_fii"]) if tem_dado else 0,
             "rent": rent_cart if tem_dado else None,
             "acumulado": (acum - 1) if tem_dado else None,
             "tem_dado": tem_dado,
@@ -1900,7 +1914,8 @@ def api_rent_ativo(aid):
     return jsonify({"ok": True})
 
 
-RENT_FIELDS = {"valor_base", "aporte", "resgate", "proventos", "aluguel", "jcp", "valor_final"}
+RENT_FIELDS = {"valor_base", "aporte", "resgate", "proventos", "aluguel", "jcp",
+               "rendimento_fii", "valor_final"}
 
 
 @app.route("/api/rent/mov", methods=["PUT"])
@@ -2660,17 +2675,19 @@ def gerar_pdf_relatorio_rentabilidade(carteira, data):
     total_dividendos = sum(m["dividendos"] for m in meses.values())
     total_aluguel = sum(m.get("aluguel", 0) for m in meses.values())
     total_jcp = sum(m.get("jcp", 0) for m in meses.values())
+    total_rendimento_fii = sum(m.get("rendimento_fii", 0) for m in meses.values())
 
     story.append(Paragraph("Resumo geral", secao))
     dados_resumo = [["Patrimônio atual", "Retorno acumulado", "Total aportado",
-                     "Total resgatado", "Total em dividendos", "Total em aluguel", "Total em JCP"]]
+                     "Total resgatado", "Total em dividendos", "Total em aluguel", "Total em JCP",
+                     "Total em Rend. FII"]]
     dados_resumo.append([
         fmt(mes_atual["patrimonio"]) if mes_atual else "—",
         fmt_pct(mes_atual["acumulado"]) if mes_atual else "—",
         fmt(total_aportes), fmt(total_resgates), fmt(total_dividendos), fmt(total_aluguel),
-        fmt(total_jcp),
+        fmt(total_jcp), fmt(total_rendimento_fii),
     ])
-    t0 = Table(dados_resumo, colWidths=[2.6 * cm] * 7)
+    t0 = Table(dados_resumo, colWidths=[2.3 * cm] * 8)
     t0.setStyle(estilo_tabela)
     story.append(t0)
 
@@ -2680,18 +2697,19 @@ def gerar_pdf_relatorio_rentabilidade(carteira, data):
             continue
         story.append(Paragraph(f"Ano-calendário {ano}", secao))
         dados = [["Mês", "Patrimônio", "Aportes", "Resgates", "Dividendos", "Aluguel", "JCP",
-                  "Retorno mês", "Acumulado"]]
+                  "Rend. FII", "Retorno mês", "Acumulado"]]
         for k in chaves_ano:
             m = meses[k]
             dados.append([
                 _fmt_mes_pdf(k), fmt(m["patrimonio"]), fmt(m["aportes"]), fmt(m["resgates"]),
                 fmt(m["dividendos"]), fmt(m.get("aluguel", 0)), fmt(m.get("jcp", 0)),
+                fmt(m.get("rendimento_fii", 0)),
                 fmt_pct(m["rent"]) if m["tem_dado"] else "—",
                 fmt_pct(m["acumulado"]) if m["tem_dado"] else "—",
             ])
         t = Table(dados, repeatRows=1,
-                   colWidths=[1.3 * cm, 2.1 * cm, 1.8 * cm, 1.8 * cm, 1.8 * cm, 1.6 * cm, 1.6 * cm,
-                              1.8 * cm, 1.8 * cm])
+                   colWidths=[1.2 * cm, 1.9 * cm, 1.6 * cm, 1.6 * cm, 1.6 * cm, 1.4 * cm, 1.4 * cm,
+                              1.4 * cm, 1.6 * cm, 1.6 * cm])
         t.setStyle(estilo_tabela)
         story.append(t)
         story.append(Spacer(1, 4))
@@ -3351,6 +3369,7 @@ def ensure_schema():
     add("carteira", "prejuizo_inicial_fii", "prejuizo_inicial_fii FLOAT DEFAULT 0")
     add("rent_mov", "aluguel", "aluguel FLOAT DEFAULT 0")
     add("rent_mov", "jcp", "jcp FLOAT DEFAULT 0")
+    add("rent_mov", "rendimento_fii", "rendimento_fii FLOAT DEFAULT 0")
     cols = colunas_de("rent_ativo")
     if cols is not None:
         if "classe" in cols and "is_caixa" in cols:

@@ -1493,6 +1493,245 @@ def api_delete_asset(aid):
 
 
 # --------------------------------------------------------------------------- #
+# Importar nota de corretagem (PDF da BTG Pactual) — ajusta preço médio/quantidade
+# no Rebalanceamento sozinho, com uma prévia pra conferir antes de aplicar.
+# --------------------------------------------------------------------------- #
+
+# "VISTA" é o único tipo de negócio tratado automaticamente (compra/venda normal à vista).
+# Qualquer outro tipo (exercício de opção, termo...) é só sinalizado na prévia — já tem
+# fluxo próprio em outra aba (Opções) e misturar aqui arriscaria duplicar ou calcular errado.
+_RE_DATA_PREGAO = re.compile(r"(\d{2}/\d{2}/\d{4})\s*\n\s*Data pregão")
+_RE_OP_VISTA = re.compile(
+    r"1-BOVESPA\s+([CV])\s+VISTA\s+(\S+)(?:\s+(ON|PN|PNA|PNB|UNT|CI|FDIC))?\s+"
+    r"(\d+(?:[.,]\d+)?)\s+([\d.,]+)\s+([\d.,]+)\s+([CD])"
+)
+_RE_OP_OUTRA = re.compile(
+    # a descrição não pode excluir dígito (código de opção tipo 'GGBRD211E' tem dígito no
+    # meio) — '[^\n]*?' não-guloso funciona porque o resto do padrão (quantidade/preço/
+    # valor/D-C numéricos, sempre presentes) ancora onde a descrição de fato termina
+    r"1-BOVESPA\s+([CV])\s+((?:EXERC OPC|OPCAO DE|TERMO)[^\n]*?)\s+"
+    r"(\d+(?:[.,]\d+)?)\s+([\d.,]+)\s+([\d.,]+)\s+([CD])"
+)
+_CAMPOS_TAXA_NOTA = [
+    ("liquidacao", "Taxa de liquidação/CCP"), ("registro", "Taxa de registro"),
+    ("emolumentos", "Emolumentos"), ("termo_opcoes", "Taxa de termo/opções"),
+    ("ana", "Taxa A.N.A."), ("transferencia", "Taxa de Transferencia de Ativos"),
+    ("corretagem_total", "Total corretagem / Despesas"),
+]
+# o D/C do líquido ora vem depois do valor ("4.288,86 C"), ora vem GRUDADO antes
+# ("C3.237,04") — o mesmo cruzamento de colunas do _valor_campo_nota, só que dos dois
+# lados aqui; os dois grupos de letra são opcionais, usa o que vier preenchido.
+_RE_LIQUIDO = re.compile(r"Líquido para \d{2}/\d{2}/\d{4}\s*([CD])?\s*([\d.,]+)\s*([CD])?")
+
+
+def _valor_campo_nota(texto, label):
+    r"""Acha o valor de um campo do 'Resumo Financeiro' — esse PDF às vezes imprime
+    'Label valor' (normal) e às vezes 'valorLabel' grudado sem separador (quando o
+    extrator de texto cruza colunas). Tenta os dois, mas o primeiro NUNCA pode atravessar
+    quebra de linha (`[ \t]+`, não `\s+`) — foi exatamente isso que fez 'Taxa de registro'
+    pescar o valor da linha seguinte (Total CBLC) em vez do dela mesma."""
+    m1 = re.search(re.escape(label) + r"[ \t]+([\d.,]+)", texto)
+    if m1:
+        return parse_num_br(m1.group(1))
+    m2 = re.search(r"([\d.,]+)" + re.escape(label), texto)
+    return parse_num_br(m2.group(1)) if m2 else None
+
+
+def _normalizar_ticker_nota(bruto):
+    """A BTG sufixa um 'F' direto no ticker quando o negócio foi no mercado fracionário
+    (ex.: 'AXIA3F', 'ITUB4F', 'IGTI11F') — não é parte do ticker de verdade. Só remove
+    quando o caractere antes do F é dígito, pra não arriscar cortar um ticker legítimo."""
+    if len(bruto) > 1 and bruto[-1] == "F" and bruto[-2].isdigit():
+        return bruto[:-1]
+    return bruto
+
+
+def parse_nota_corretagem(pdf_bytes):
+    """Lê um PDF de nota de corretagem (pode ter várias notas dentro, uma por página —
+    é como a BTG manda o período inteiro junto) e devolve uma lista de dicts, um por
+    página/nota: {data, operacoes (só VISTA), outras_operacoes (não processadas), taxas}.
+    Nunca grava nada no banco — isso é só leitura do PDF."""
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    notas = []
+    for pagina in reader.pages:
+        texto = pagina.extract_text() or ""
+        if "Negócios realizados" not in texto:
+            continue
+        m_data = _RE_DATA_PREGAO.search(texto)
+        if not m_data:
+            continue
+        d, mth, y = m_data.group(1).split("/")
+        data_iso = f"{y}-{mth}-{d}"
+
+        operacoes = []
+        for m in _RE_OP_VISTA.finditer(texto):
+            cv, ticker_bruto, tipo, qtd, preco, valor, dc = m.groups()
+            operacoes.append({
+                "cv": cv, "ticker": _normalizar_ticker_nota(ticker_bruto),
+                "ticker_bruto": ticker_bruto, "tipo": tipo,
+                "quantidade": parse_num_br(qtd), "preco": parse_num_br(preco),
+                "valor_operacao": parse_num_br(valor), "dc": dc,
+            })
+        outras = []
+        for m in _RE_OP_OUTRA.finditer(texto):
+            cv, descricao, qtd, preco, valor, dc = m.groups()
+            outras.append({
+                "cv": cv, "descricao": descricao.strip(), "quantidade": parse_num_br(qtd),
+                "preco": parse_num_br(preco), "valor_operacao": parse_num_br(valor), "dc": dc,
+            })
+        if not operacoes and not outras:
+            continue
+
+        taxas = {chave: (_valor_campo_nota(texto, label) or 0.0) for chave, label in _CAMPOS_TAXA_NOTA}
+        taxas_total = round(sum(taxas.values()), 2)
+        valor_total_operacoes = sum(o["valor_operacao"] for o in operacoes) \
+            + sum(o["valor_operacao"] for o in outras)
+
+        # confere contra o "Líquido para DATA" da própria nota — só quando a nota é
+        # homogênea (só compra OU só venda, que é o caso comum nas notas reais vistas até
+        # agora); numa nota mista C/V misturar os sinais pra validar fica frágil demais,
+        # então nesse caso deixa como "não verificado" em vez de fingir que bateu.
+        m_liq = _RE_LIQUIDO.search(texto)
+        todos = operacoes + outras
+        dcs = {o["dc"] for o in todos}
+        confere = None
+        if m_liq and todos and len(dcs) == 1:
+            letra_liq = m_liq.group(1) or m_liq.group(3)
+            liquido = parse_num_br(m_liq.group(2)) * (1 if letra_liq == "C" else -1)
+            dc_unico = next(iter(dcs))
+            # D = comprou (pagou valor das operações + taxas); C = vendeu (recebeu valor - taxas)
+            esperado = -(valor_total_operacoes + taxas_total) if dc_unico == "D" \
+                else (valor_total_operacoes - taxas_total)
+            confere = abs(liquido - esperado) < 0.05
+
+        notas.append({
+            "data": data_iso, "operacoes": operacoes, "outras_operacoes": outras,
+            "taxas": taxas, "taxas_total": taxas_total,
+            "valor_total_operacoes": round(valor_total_operacoes, 2), "confere": confere,
+        })
+    return notas
+
+
+def _montar_preview_nota(cid, notas):
+    """Cruza as operações VISTA extraídas do PDF com os ativos já cadastrados no
+    Rebalanceamento dessa carteira, calculando o preço médio/quantidade NOVOS — sem
+    gravar nada ainda. Cada item carrega tudo que a tela precisa pra mostrar e, se o
+    usuário confirmar, pra aplicar depois (ver api_importar_nota_aplicar)."""
+    itens = []
+    avisos = []
+    for nota in notas:
+        soma_valor_nota = sum(o["valor_operacao"] for o in nota["operacoes"]) \
+            + sum(o["valor_operacao"] for o in nota["outras_operacoes"])
+        for o in nota["outras_operacoes"]:
+            avisos.append(f"{nota['data']}: {o['descricao']} ({o['quantidade']:.0f} un.) não é "
+                           "processado automaticamente aqui — confira na aba Opções.")
+        for o in nota["operacoes"]:
+            fee_alocado = (o["valor_operacao"] / soma_valor_nota * nota["taxas_total"]) \
+                if soma_valor_nota else 0.0
+            asset = Asset.query.filter_by(carteira_id=cid, ticker=o["ticker"]).first()
+            item = {
+                "data": nota["data"], "ticker": o["ticker"], "ticker_bruto": o["ticker_bruto"],
+                "cv": o["cv"], "quantidade": o["quantidade"], "preco": o["preco"],
+                "valor_operacao": o["valor_operacao"], "taxa_alocada": round(fee_alocado, 2),
+                "asset_id": asset.id if asset else None,
+                "classe_atual": asset.classe if asset else None,
+            }
+            if not asset:
+                item["erro"] = f"{o['ticker']} não encontrado no Rebalanceamento dessa carteira " \
+                                "— cadastre o ativo lá primeiro, ou corrija o ticker se foi lido errado."
+                itens.append(item)
+                continue
+            qtd_atual = asset.num_acoes or 0
+            preco_medio_atual = asset.preco_medio or 0
+            if o["cv"] == "C":
+                custo_atual = qtd_atual * preco_medio_atual
+                qtd_nova = qtd_atual + o["quantidade"]
+                custo_novo = custo_atual + o["valor_operacao"] + fee_alocado
+                preco_medio_novo = custo_novo / qtd_nova if qtd_nova else 0
+                item.update({"acao": "compra", "qtd_atual": qtd_atual, "preco_medio_atual": preco_medio_atual,
+                             "qtd_nova": qtd_nova, "preco_medio_novo": round(preco_medio_novo, 4)})
+            else:
+                if o["quantidade"] > qtd_atual + 1e-6:
+                    item["erro"] = f"a nota vende {o['quantidade']:.0f} de {o['ticker']}, mas o " \
+                                    f"Rebalanceamento só tem {qtd_atual:.0f} cadastradas — confira " \
+                                    "a quantidade atual antes de aplicar."
+                qtd_nova = max(0.0, qtd_atual - o["quantidade"])
+                item.update({"acao": "venda", "qtd_atual": qtd_atual, "preco_medio_atual": preco_medio_atual,
+                             "qtd_nova": qtd_nova,
+                             "preco_medio_novo": preco_medio_atual if qtd_nova else 0.0,
+                             "custo_total_venda": round(o["quantidade"] * preco_medio_atual, 2),
+                             "classe_ir": "fii" if (asset.classe or "").lower().startswith("fii") else "acao"})
+            itens.append(item)
+    return itens, avisos
+
+
+@app.route("/api/carteira/<int:cid>/importar-nota/preview", methods=["POST"])
+@login_required
+def api_importar_nota_preview(cid):
+    c = get_carteira_or_404(cid)
+    require_owner(c)
+    arquivo = request.files.get("arquivo")
+    if not arquivo:
+        return jsonify({"erro": "envie o PDF da nota no campo 'arquivo'"}), 400
+    try:
+        notas = parse_nota_corretagem(arquivo.read())
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"erro": f"não consegui ler esse PDF: {e}"}), 400
+    if not notas:
+        return jsonify({"erro": "não achei nenhuma 'Negócios realizados' nesse PDF — "
+                                 "confirma que é uma nota de corretagem da BTG mesmo?"}), 400
+    itens, avisos = _montar_preview_nota(cid, notas)
+    if not itens and not avisos:
+        return jsonify({"erro": "o PDF foi lido, mas não achei nenhum negócio dentro dele"}), 400
+    return jsonify({"itens": itens, "avisos": avisos})
+
+
+@app.route("/api/carteira/<int:cid>/importar-nota/aplicar", methods=["POST"])
+@login_required
+def api_importar_nota_aplicar(cid):
+    """Recebe de volta os itens que a prévia mostrou (só os que o usuário confirmou —
+    o front-end já tira os que deram erro) e aplica de verdade: compra reajusta preço
+    médio/quantidade no Rebalanceamento; venda reduz a quantidade e cria uma VendaAtivo
+    (mesmo fluxo que já alimenta a apuração de Imposto de Renda)."""
+    c = get_carteira_or_404(cid)
+    require_owner(c)
+    d = request.get_json(force=True) or {}
+    itens = d.get("itens") or []
+    aplicados, falhas = [], []
+    for item in itens:
+        asset_id = item.get("asset_id")
+        asset = db.session.get(Asset, asset_id) if asset_id else None
+        if not asset or asset.carteira_id != cid:
+            falhas.append(f"{item.get('ticker')}: ativo não encontrado")
+            continue
+        try:
+            if item.get("acao") == "compra":
+                asset.num_acoes = item["qtd_nova"]
+                asset.preco_medio = item["preco_medio_novo"]
+            elif item.get("acao") == "venda":
+                v = VendaAtivo(carteira_id=cid, ticker=asset.ticker,
+                               classe=item.get("classe_ir") or "acao",
+                               data_venda=item["data"], quantidade=item["quantidade"],
+                               valor_venda=item["valor_operacao"],
+                               custo_total=item["custo_total_venda"],
+                               demais_custos=item.get("taxa_alocada") or 0,
+                               obs="Importado de nota de corretagem")
+                db.session.add(v)
+                asset.num_acoes = item["qtd_nova"]
+                if item["qtd_nova"] <= 0:
+                    asset.preco_medio = 0.0
+            else:
+                falhas.append(f"{item.get('ticker')}: ação desconhecida")
+                continue
+            aplicados.append(item.get("ticker"))
+        except (KeyError, TypeError) as e:
+            falhas.append(f"{item.get('ticker')}: dado incompleto ({e})")
+    db.session.commit()
+    return jsonify({"ok": True, "aplicados": aplicados, "falhas": falhas})
+
+
+# --------------------------------------------------------------------------- #
 # "Atualizar cotações" — refeito do zero (2026-10-10)
 #
 # Tentativa anterior: o próprio request HTTP buscava as cotações (em paralelo, até 24 de

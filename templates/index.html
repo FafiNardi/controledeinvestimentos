@@ -78,6 +78,16 @@
   .stat .k{font-size:10.5px;color:var(--muted);font-weight:700;text-transform:uppercase;letter-spacing:.04em}
   .stat .v{font-size:19px;font-weight:700;margin-top:5px}
   .toolbar{display:flex;align-items:center;gap:14px;padding:6px 24px 16px;flex-wrap:wrap}
+  .painel-nota{margin:0 24px 20px;background:var(--panel);border:1px solid var(--line);
+               border-radius:12px;padding:16px 18px;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+  .painel-nota h3{margin:0 0 10px;font-size:14px}
+  .painel-nota .aviso{background:rgba(245,158,11,.12);color:var(--amber);border-radius:8px;
+                       padding:8px 10px;font-size:12px;margin-bottom:8px}
+  .painel-nota .erro-linha{background:rgba(248,113,113,.1)}
+  .tbl-nota{width:100%;border-collapse:collapse;font-size:12.5px;margin-bottom:12px}
+  .tbl-nota th,.tbl-nota td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+  .tbl-nota th{color:var(--muted);font-weight:700;font-size:10.5px;text-transform:uppercase}
+  .tbl-nota td:first-child,.tbl-nota th:first-child{text-align:left}
   .toolbar label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
   .wrap{padding:0 24px 60px}
   .tbl-scroll{overflow-x:auto}
@@ -182,7 +192,12 @@
     title="Traz pra cá os ativos já cadastrados na Rentabilidade dessa carteira">📈→⚖️ Copiar da Rentabilidade</button>
   <span id="statusCopiar" class="muted"></span>
   <button class="ghost" onclick="limparOrdem()">↕ Limpar ordenação</button>
+  <button class="ghost" onclick="document.getElementById('inputNota').click()"
+    title="Lê o PDF da nota de corretagem (BTG) e mostra uma prévia do que mudaria no preço médio/quantidade antes de aplicar">📄 Importar nota de corretagem</button>
+  <input type="file" id="inputNota" accept="application/pdf" style="display:none" onchange="onArquivoNota(event)">
 </div>
+
+<div class="painel-nota" id="painelNota" style="display:none"></div>
 
 <div class="wrap">
   <div class="tbl-scroll">
@@ -439,7 +454,7 @@ function renderRows(){
   tb.innerHTML = dados.map(a=>{
     const buy = a.decisao==='Comprar';
     return `<tr data-id="${a.id}">
-      <td><span class="tick">${a.ticker}</span></td>
+      <td><span class="tick">${a.ticker}</span>${EDIT?` <span title="editar ticker/nome" style="cursor:pointer;color:var(--muted);font-size:11px" onclick="editarTicker(${a.id},'${a.ticker.replace(/'/g,"\\'")}')">✎</span>`:''}</td>
       <td>${a.manual
             ? `<input type="text" value="${a.preco?BRL(a.preco):''}" placeholder="${MOEDA==='USD'?'US$ 0,00':'R$ 0,00'}" ${dis} onfocus="this.select()" onchange="upd(${a.id},'preco',Math.max(0,smartNum(this.value)))"`
             : (a.preco ? BRL(a.preco)
@@ -481,6 +496,109 @@ function upd(id, field, value){
     body: JSON.stringify({[field]: value})})
     .catch(()=>console.error('Falha ao salvar', field, id));
   agendarSincronizacao();
+}
+// Corrige um ticker/nome lançado errado (ex.: erro de digitação na hora de cadastrar) —
+// diferente de 'upd', espera confirmar e recarrega na hora, porque mudar o ticker pode
+// mexer em cotação/classe buscada automaticamente, então faz sentido ver o resultado já.
+async function editarTicker(id, atual){
+  const novo = prompt('Corrigir ticker/nome do ativo:', atual);
+  if(novo===null) return;
+  // sem forçar maiúsculas aqui — ativos de renda fixa/caixa usam nome livre (ex.: "Fundo DI"),
+  // igual já acontece ao cadastrar um ativo novo (addAsset não uppercase também)
+  const ticker = novo.trim();
+  if(!ticker || ticker===atual) return;
+  await fetch('/api/assets/'+id, {method:'PUT',headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ticker})});
+  await load();
+}
+
+// ---------------------------------------------------------- importar nota de corretagem
+// Lê o PDF no servidor (pypdf) e devolve uma PRÉVIA do que mudaria — nada é gravado até
+// clicar em "Aplicar". Compra reajusta preço médio/quantidade; venda reduz a quantidade e
+// lança uma venda (mesmo dado que já alimenta o Imposto de Renda). Itens com erro (ticker
+// não encontrado, venda maior que a posição atual) vêm desmarcados e não entram ao aplicar.
+let PREVIEW_NOTA = [];
+async function onArquivoNota(ev){
+  const arquivo = ev.target.files[0];
+  ev.target.value = '';  // permite selecionar o mesmo arquivo de novo depois
+  if(!arquivo || !CID) return;
+  const painel = document.getElementById('painelNota');
+  painel.style.display = '';
+  painel.innerHTML = '<p class="muted">Lendo o PDF...</p>';
+  const fd = new FormData();
+  fd.append('arquivo', arquivo);
+  let d;
+  try{
+    const r = await fetch('/api/carteira/'+CID+'/importar-nota/preview', {method:'POST', body:fd});
+    d = await r.json();
+    if(!r.ok) throw new Error(d.erro || 'erro '+r.status);
+  } catch(e){
+    painel.innerHTML = `<p style="color:var(--red)">⚠ ${e.message}</p>
+      <button class="ghost" onclick="fecharPainelNota()">Fechar</button>`;
+    return;
+  }
+  PREVIEW_NOTA = (d.itens||[]).map(it => ({...it, marcado: !it.erro}));
+  renderPreviewNota(d.avisos||[]);
+}
+function renderPreviewNota(avisos){
+  const painel = document.getElementById('painelNota');
+  const linhasHtml = PREVIEW_NOTA.map((it,i)=>{
+    const chk = it.erro ? '' : `<input type="checkbox" ${it.marcado?'checked':''} onchange="PREVIEW_NOTA[${i}].marcado=this.checked">`;
+    const acaoTxt = it.acao==='compra' ? '📥 Compra' : it.acao==='venda' ? '📤 Venda' : '—';
+    const detalhe = it.erro
+      ? `<span style="color:var(--red)">${it.erro}</span>`
+      : it.acao==='compra'
+        ? `${NUM(it.qtd_atual,0)} → <b>${NUM(it.qtd_nova,0)}</b> cotas · preço médio ${BRL(it.preco_medio_atual)} → <b>${BRL(it.preco_medio_novo)}</b>`
+        : `${NUM(it.qtd_atual,0)} → <b>${NUM(it.qtd_nova,0)}</b> cotas restantes (preço médio continua ${BRL(it.preco_medio_novo)})`;
+    return `<tr class="${it.erro?'erro-linha':''}">
+      <td>${chk}</td>
+      <td style="text-align:left">${it.data.split('-').reverse().join('/')}</td>
+      <td style="text-align:left">${it.ticker}${it.ticker!==it.ticker_bruto?` <span class="muted" title="como veio na nota">(${it.ticker_bruto})</span>`:''}</td>
+      <td>${acaoTxt}</td>
+      <td>${NUM(it.quantidade,0)} × ${BRL(it.preco)}</td>
+      <td>${BRL(it.valor_operacao)}</td>
+      <td style="text-align:left">${detalhe}</td>
+    </tr>`;
+  }).join('');
+  const avisosHtml = avisos.map(a=>`<div class="aviso">⚠ ${a}</div>`).join('');
+  const nMarcados = PREVIEW_NOTA.filter(it=>it.marcado).length;
+  painel.innerHTML = `
+    <h3>📄 Prévia da nota de corretagem</h3>
+    ${avisosHtml}
+    ${PREVIEW_NOTA.length ? `<div class="tbl-scroll"><table class="tbl-nota">
+      <thead><tr><th></th><th>Data</th><th>Ativo</th><th>Operação</th><th>Qtde × Preço</th><th>Valor</th><th>O que muda</th></tr></thead>
+      <tbody>${linhasHtml}</tbody>
+    </table></div>` : '<p class="muted">Nenhum negócio à vista encontrado nesse PDF.</p>'}
+    <div style="display:flex;gap:10px;align-items:center">
+      <button onclick="aplicarPreviewNota()" ${nMarcados?'':'disabled'}>✓ Aplicar ${nMarcados} item${nMarcados===1?'':'s'}</button>
+      <button class="ghost" onclick="fecharPainelNota()">Cancelar</button>
+      <span id="statusAplicarNota" class="muted"></span>
+    </div>
+  `;
+}
+async function aplicarPreviewNota(){
+  const itens = PREVIEW_NOTA.filter(it=>it.marcado && !it.erro);
+  if(!itens.length) return;
+  const st = document.getElementById('statusAplicarNota');
+  st.textContent = 'aplicando...';
+  try{
+    const r = await fetch('/api/carteira/'+CID+'/importar-nota/aplicar', {method:'POST',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({itens})});
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.erro || 'erro '+r.status);
+    if(d.falhas && d.falhas.length) alert('Alguns itens não foram aplicados:\n' + d.falhas.join('\n'));
+  } catch(e){
+    alert('Não consegui aplicar: ' + e.message);
+    return;
+  }
+  fecharPainelNota();
+  await load();
+}
+function fecharPainelNota(){
+  PREVIEW_NOTA = [];
+  const painel = document.getElementById('painelNota');
+  painel.style.display = 'none';
+  painel.innerHTML = '';
 }
 // Qtd.: ações/BDR/ETF/FII andam de 1 em 1 (não existe meia cota na bolsa); o resto (Renda
 // Fixa, Cripto etc.) aceita até 4 casas decimais. Nunca negativo, nos dois casos.

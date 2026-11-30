@@ -126,6 +126,7 @@ class Carteira(db.Model):
     rentativos = db.relationship("RentAtivo", cascade="all, delete-orphan")
     opcoes = db.relationship("OpcaoOp", cascade="all, delete-orphan")
     vendas_ativos = db.relationship("VendaAtivo", cascade="all, delete-orphan")
+    restituicoes_capital = db.relationship("RestituicaoCapital", cascade="all, delete-orphan")
     darfs = db.relationship("DarfPagamento", cascade="all, delete-orphan")
 
 
@@ -272,6 +273,33 @@ class VendaAtivo(db.Model):
     valor_venda = db.Column(db.Float, default=0)    # total recebido na venda
     custo_total = db.Column(db.Float, default=0)     # custo de aquisição total das cotas/ações vendidas
     demais_custos = db.Column(db.Float, default=0)   # corretagem/emolumentos da venda
+    obs = db.Column(db.Text, default="")
+
+
+class RestituicaoCapital(db.Model):
+    """Restituição/devolução de capital social — a empresa devolve parte do capital ao
+    acionista (ex.: 'RESTITUIÇÃO DE CAPITAL - À VISTA' no extrato da corretora), diferente
+    de dividendo (renda) e de venda (alienação). Regra de IR: até o custo de aquisição que
+    ainda resta no ativo, não é tributado — só abate esse custo (reduz o preço médio no
+    Rebalanceamento). O que ultrapassar vira ganho de capital tributável, no mesmo regime
+    de uma venda de ação (ver calcular_ir_restituicao_capital).
+
+    `custo_abatido` é gravado no momento do lançamento (não recalculado depois) — é o
+    quanto do preço médio do ativo foi de fato abatido ali, usado tanto pra mostrar o
+    'resultado' dessa linha (valor_recebido - custo_abatido = excedente tributável) quanto
+    pra poder DESFAZER o abatimento no preço médio se o usuário excluir o lançamento.
+
+    IMPORTANTE (ainda sem jurisprudência 100% pacífica, avisado no app): o excedente aqui
+    NUNCA é tratado como isento da isenção de R$20mil/mês — restituição de capital não é
+    uma alienação no sentido usado por essa isenção. É a leitura conservadora; vale
+    confirmar com um contador se o valor for relevante."""
+    id = db.Column(db.Integer, primary_key=True)
+    carteira_id = db.Column(db.Integer, db.ForeignKey("carteira.id"), nullable=False)
+    ticker = db.Column(db.String(40), nullable=False, default="")
+    classe = db.Column(db.String(6), nullable=False, default="acao")  # acao ou fii
+    data = db.Column(db.String(10), default="")   # YYYY-MM-DD
+    valor_recebido = db.Column(db.Float, default=0)
+    custo_abatido = db.Column(db.Float, default=0)
     obs = db.Column(db.Text, default="")
 
 
@@ -2003,6 +2031,11 @@ def api_opcoes(cid):
                    "data_venda": v.data_venda or "", "quantidade": v.quantidade or 0,
                    "valor_venda": v.valor_venda or 0, "custo_total": v.custo_total or 0,
                    "demais_custos": v.demais_custos or 0, "obs": v.obs or ""} for v in vendas]
+    restituicoes = RestituicaoCapital.query.filter_by(carteira_id=cid) \
+        .order_by(RestituicaoCapital.data, RestituicaoCapital.id).all()
+    restituicoes_out = [{"id": r.id, "ticker": r.ticker, "classe": r.classe or "acao",
+                         "data": r.data or "", "valor_recebido": r.valor_recebido or 0,
+                         "custo_abatido": r.custo_abatido or 0, "obs": r.obs or ""} for r in restituicoes]
     # valor investido por ativo (num_ações × preço médio) do Rebalanceamento — pro relatório
     # de "dividend yield" das opções (prêmio recebido ÷ capital investido na ação)
     assets = Asset.query.filter_by(carteira_id=cid).all()
@@ -2012,6 +2045,7 @@ def api_opcoes(cid):
         "operacoes": out,
         "darfs": darfs_out,
         "vendas": vendas_out,
+        "restituicoes": restituicoes_out,
         "ativos": ativos_out,
         "carteira": {"id": c.id, "nome": c.nome, "dono": c.dono.nome, "moeda": c.moeda or "BRL",
                      "prejuizo_inicial_ir": c.prejuizo_inicial_ir or 0,
@@ -2106,6 +2140,77 @@ def api_venda_ativo_editar(vid):
                 v.classe = val
         else:
             setattr(v, k, val)
+    db.session.commit()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/carteira/<int:cid>/restituicoes-capital", methods=["POST"])
+@login_required
+def api_restituicao_capital_add(cid):
+    """Restituição/devolução de capital (ver classe RestituicaoCapital): abate o custo de
+    aquisição do ativo no Rebalanceamento e, se sobrar valor além desse custo, guarda o
+    excedente (calculado aqui, na hora, a partir do preço médio ATUAL do ativo — não existe
+    histórico de preço médio por data no app, então pra um lançamento de um evento antigo
+    o resultado só é exato se o preço médio não tiver mudado desde lá)."""
+    c = get_carteira_or_404(cid)
+    require_owner(c)
+    d = request.get_json(force=True) or {}
+    ticker = (d.get("ticker") or "").strip().upper()
+    if not ticker:
+        return jsonify({"erro": "informe o ticker"}), 400
+    hoje = datetime.now().strftime("%Y-%m-%d")
+    data_evento = d.get("data") or hoje
+    try:
+        datetime.strptime(data_evento, "%Y-%m-%d")
+    except ValueError:
+        return jsonify({"erro": "data inválida: use o formato AAAA-MM-DD"}), 400
+    try:
+        valor_recebido = float(d.get("valor_recebido") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"erro": "valor_recebido inválido"}), 400
+    if valor_recebido <= 0:
+        return jsonify({"erro": "valor_recebido precisa ser maior que zero"}), 400
+    classe = d.get("classe") if d.get("classe") in ("acao", "fii") else "acao"
+
+    asset = Asset.query.filter_by(carteira_id=cid, ticker=ticker).first()
+    if not asset:
+        return jsonify({"erro": f"{ticker} não encontrado no Rebalanceamento dessa carteira "
+                                 "— cadastre o ativo lá primeiro (é de onde vem o custo de "
+                                 "aquisição usado nessa conta)"}), 400
+
+    custo_atual = (asset.preco_medio or 0) * (asset.num_acoes or 0)
+    if valor_recebido <= custo_atual:
+        custo_abatido = valor_recebido
+    else:
+        custo_abatido = custo_atual
+    if asset.num_acoes:
+        asset.preco_medio = max(0.0, (custo_atual - custo_abatido) / asset.num_acoes)
+
+    r = RestituicaoCapital(carteira_id=cid, ticker=ticker, classe=classe, data=data_evento,
+                           valor_recebido=valor_recebido, custo_abatido=custo_abatido,
+                           obs=(d.get("obs") or "").strip())
+    db.session.add(r)
+    db.session.commit()
+    return jsonify({"ok": True, "id": r.id, "custo_abatido": custo_abatido,
+                     "excedente": round(valor_recebido - custo_abatido, 2),
+                     "preco_medio_novo": asset.preco_medio})
+
+
+@app.route("/api/restituicoes-capital/<int:rid>", methods=["DELETE"])
+@login_required
+def api_restituicao_capital_del(rid):
+    r = db.session.get(RestituicaoCapital, rid)
+    if not r:
+        abort(404)
+    require_owner(db.session.get(Carteira, r.carteira_id))
+    # desfaz o abatimento no preço médio, melhor esforço: só funciona direito se a
+    # quantidade de ações não tiver mudado desde o lançamento (não guardamos um histórico
+    # de quantidade por data) — ainda assim é melhor que deixar o preço médio errado parado
+    asset = Asset.query.filter_by(carteira_id=r.carteira_id, ticker=r.ticker).first()
+    if asset and asset.num_acoes and r.custo_abatido:
+        custo_atual = (asset.preco_medio or 0) * asset.num_acoes
+        asset.preco_medio = (custo_atual + r.custo_abatido) / asset.num_acoes
+    db.session.delete(r)
     db.session.commit()
     return jsonify({"ok": True})
 
@@ -2278,6 +2383,36 @@ def calcular_ir_acoes_exercicio(operacoes):
     return linhas
 
 
+def calcular_ir_restituicao_capital(restituicoes):
+    """Excedente tributável de restituição/devolução de capital (quando o valor recebido
+    ultrapassa o custo de aquisição que ainda restava no ativo — ver RestituicaoCapital).
+    Mesmo regime comum de ações, mas tratado como NUNCA isento da isenção de R$20mil/mês,
+    mesmo critério já usado pra venda por exercício de opção (calcular_ir_acoes_exercicio):
+    restituição de capital não é uma alienação no mercado à vista, é uma devolução de
+    capital pela própria empresa — não há jurisprudência 100% pacífica sobre isso, e essa
+    é a leitura conservadora (evita subestimar o IR devido). Só ações entram aqui — FII
+    fica fora (regime próprio, caso raríssimo nem coberto ainda)."""
+    por_mes = {}
+    for r in restituicoes:
+        if (r.classe or "acao").lower() != "acao":
+            continue
+        excedente = (r.valor_recebido or 0) - (r.custo_abatido or 0)
+        if excedente <= 0:
+            continue
+        mes = (r.data or "")[:7]
+        if not mes:
+            continue
+        bucket = por_mes.setdefault(mes, {"vendas": 0.0, "ganho": 0.0})
+        bucket["vendas"] += r.valor_recebido or 0
+        bucket["ganho"] += excedente
+
+    linhas = []
+    for mes in sorted(por_mes):
+        vendas, ganho = por_mes[mes]["vendas"], por_mes[mes]["ganho"]
+        linhas.append({"mes": mes, "vendas": vendas, "ganho": ganho, "isento": False})
+    return linhas
+
+
 def calcular_ir_vendas_acoes_vista(vendas):
     """Vendas de AÇÃO no mercado à vista, lançadas direto (não via exercício de opção —
     essas ficam em calcular_ir_acoes_exercicio). É a ÚNICA categoria que testa de
@@ -2340,27 +2475,28 @@ def calcular_ir_fii(vendas, prejuizo_inicial_fii=0.0):
     return linhas
 
 
-def calcular_ir_opcoes(operacoes, vendas_acoes=None, prejuizo_inicial_comum=0.0):
-    """Port exato do calcularIR() de templates/opcoes.html pro Python — precisa existir
+def calcular_ir_opcoes(operacoes, vendas_acoes=None, prejuizo_inicial_comum=0.0, restituicoes=None):
+    """Port exato do calcularIR() de templates/imposto_renda.html pro Python — precisa existir
     aqui também porque o relatório em PDF é montado no servidor. Qualquer mudança na
     fórmula de um lado (alíquota, mínimo de DARF, regra de compensação) tem que ser
     replicada no outro, senão a tela e o PDF passam a mostrar números diferentes.
 
     Combina, dentro do regime COMUM, o resultado de opções (sem exercidas) com o ganho
-    tributável da venda de ações — tanto por exercício de CALL quanto venda à vista
-    normal (vendas_acoes) — mesma apuração mensal, mesmo prejuízo acumulado, mesmo
-    mínimo de R$10 pra dispensa de DARF (correção pedida pelo Rafael em 2026-10: antes
-    essas coisas eram apuradas em separado, o que está errado — a Receita soma tudo que
-    é regime comum de renda variável no mesmo mês, só não deixa prejuízo de um 'mercado'
-    vazar pro day trade ou vice-versa). Day trade continua só de opções — um exercício
-    nunca é considerado day trade da ação em si. FII fica de fora completamente (regime
-    próprio — ver calcular_ir_fii).
+    tributável da venda de ações — por exercício de CALL, venda à vista normal
+    (vendas_acoes) e excedente de restituição de capital (restituicoes) — mesma apuração
+    mensal, mesmo prejuízo acumulado, mesmo mínimo de R$10 pra dispensa de DARF (correção
+    pedida pelo Rafael em 2026-10: antes essas coisas eram apuradas em separado, o que está
+    errado — a Receita soma tudo que é regime comum de renda variável no mesmo mês, só não
+    deixa prejuízo de um 'mercado' vazar pro day trade ou vice-versa). Day trade continua
+    só de opções — um exercício nunca é considerado day trade da ação em si. FII fica de
+    fora completamente (regime próprio — ver calcular_ir_fii).
 
     prejuizo_inicial_comum: saldo de prejuízo (regime comum) vindo de ANTES do histórico
     lançado no app (ex.: saldo já declarado no IR do ano anterior) — entra como ponto de
     partida da compensação do primeiro mês com dado, só no regime comum (day trade não
     tem saldo anterior conhecido)."""
     vendas_acoes = vendas_acoes or []
+    restituicoes = restituicoes or []
     fechadas = [o for o in operacoes if (o.status or "aberta") not in ("aberta", "exercida")]
     resultado_opcoes = {"comum": {}, "day": {}}
     for o in fechadas:
@@ -2373,25 +2509,29 @@ def calcular_ir_opcoes(operacoes, vendas_acoes=None, prejuizo_inicial_comum=0.0)
 
     exercicio_por_mes = {l["mes"]: l for l in calcular_ir_acoes_exercicio(operacoes)}
     vista_por_mes = {l["mes"]: l for l in calcular_ir_vendas_acoes_vista(vendas_acoes)}
+    restituicao_por_mes = {l["mes"]: l for l in calcular_ir_restituicao_capital(restituicoes)}
 
     MINIMO_DARF = 10
     linhas = []
     for regime, aliquota in (("comum", 0.15), ("day", 0.20)):
         meses = set(resultado_opcoes[regime])
         if regime == "comum":
-            meses |= set(exercicio_por_mes) | set(vista_por_mes)
+            meses |= set(exercicio_por_mes) | set(vista_por_mes) | set(restituicao_por_mes)
         prejuizo = -abs(prejuizo_inicial_comum) if regime == "comum" and prejuizo_inicial_comum else 0.0
         ir_pendente = 0.0
         for mes in sorted(meses):
             resultado_opcoes_mes = resultado_opcoes[regime].get(mes, 0.0)
             ex = exercicio_por_mes.get(mes) if regime == "comum" else None
             vi = vista_por_mes.get(mes) if regime == "comum" else None
-            # exercício nunca é isento (sempre contribui o ganho, positivo ou negativo);
-            # venda à vista normal testa a isenção de R$20mil de verdade — um ganho
-            # isento não entra na base (contribui 0), um prejuízo sempre entra
+            re_ = restituicao_por_mes.get(mes) if regime == "comum" else None
+            # exercício e restituição de capital nunca são isentos (sempre contribuem o
+            # ganho, positivo ou negativo); venda à vista normal testa a isenção de
+            # R$20mil de verdade — um ganho isento não entra na base (contribui 0), um
+            # prejuízo sempre entra
             contrib_exercicio = ex["ganho"] if ex else 0.0
             contrib_vista = 0.0 if (vi and vi["isento"]) else (vi["ganho"] if vi else 0.0)
-            resultado_mes = resultado_opcoes_mes + contrib_exercicio + contrib_vista
+            contrib_restituicao = re_["ganho"] if re_ else 0.0
+            resultado_mes = resultado_opcoes_mes + contrib_exercicio + contrib_vista + contrib_restituicao
             base = resultado_mes + prejuizo
             ir_calculado = base * aliquota if base > 0 else 0
             disponivel = ir_calculado + ir_pendente
@@ -2405,6 +2545,8 @@ def calcular_ir_opcoes(operacoes, vendas_acoes=None, prejuizo_inicial_comum=0.0)
                 "vendas_vista_mes": vi["vendas"] if vi else 0.0,
                 "ganho_vista_mes": vi["ganho"] if vi else 0.0,
                 "isento_vista": vi["isento"] if vi else None,
+                "vendas_restituicao_mes": re_["vendas"] if re_ else 0.0,
+                "ganho_restituicao_mes": re_["ganho"] if re_ else 0.0,
                 "resultado_mes": resultado_mes,
                 "prejuizo_compensado": prejuizo, "base": base, "aliquota": aliquota,
                 "ir_calculado": ir_calculado, "devido": devido,
@@ -2758,8 +2900,9 @@ def api_opcoes_relatorio_pdf(cid):
     require_owner(c)
     ops = OpcaoOp.query.filter_by(carteira_id=cid).order_by(OpcaoOp.data_abertura, OpcaoOp.id).all()
     vendas = VendaAtivo.query.filter_by(carteira_id=cid).order_by(VendaAtivo.data_venda, VendaAtivo.id).all()
+    restituicoes = RestituicaoCapital.query.filter_by(carteira_id=cid).order_by(RestituicaoCapital.data).all()
     darfs_pagos = {(d.mes, d.regime): d for d in DarfPagamento.query.filter_by(carteira_id=cid).all()}
-    linhas_ir = calcular_ir_opcoes(ops, vendas, c.prejuizo_inicial_ir or 0)
+    linhas_ir = calcular_ir_opcoes(ops, vendas, c.prejuizo_inicial_ir or 0, restituicoes)
     linhas_fii = calcular_ir_fii(vendas, c.prejuizo_inicial_fii or 0)
     pdf_bytes = gerar_pdf_relatorio_opcoes(c, ops, linhas_ir, darfs_pagos, vendas, linhas_fii)
     nome_arquivo = f"opcoes_{c.nome}_{datetime.now().strftime('%Y%m%d')}.pdf" \

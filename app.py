@@ -2998,15 +2998,19 @@ def _fmt_moeda_pdf_sinal(v, sinal):
     return ("-" if neg else "") + sinal + " " + s
 
 
-def gerar_pdf_relatorio_rentabilidade(carteira, data):
-    """Relatório anual de rentabilidade: evolução mensal (patrimônio, aportes,
-    resgates, dividendos, retorno do mês e acumulado) + composição atual da carteira."""
+def gerar_pdf_relatorio_rentabilidade(carteira, data, ops=None):
+    """Relatório anual de rentabilidade: evolução mensal (patrimônio, aportes, resgates,
+    total recebido em proventos, resultado de opções, retorno do mês e acumulado) +
+    melhor/pior mês + composição atual da carteira (com classe e gráfico de pizza)."""
     from reportlab.lib import colors
-    from reportlab.lib.enums import TA_LEFT
-    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.enums import TA_LEFT, TA_CENTER
+    from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
     from reportlab.lib.units import cm
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.graphics.charts.piecharts import Pie
+    from reportlab.graphics.charts.legends import Legend
 
     moeda = carteira.moeda or "BRL"
     sinal = "R$" if moeda == "BRL" else "US$"
@@ -3014,15 +3018,27 @@ def gerar_pdf_relatorio_rentabilidade(carteira, data):
     fmt_pct = lambda v: (f"{v * 100:+.2f}%" if v is not None else "—")
 
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, topMargin=1.4 * cm, bottomMargin=1.4 * cm,
-                             leftMargin=1.2 * cm, rightMargin=1.2 * cm)
+    # paisagem (não retrato) — com Opções e Classe virando colunas novas, retrato não
+    # deixava nem os títulos das colunas caberem sem quebrar (era exatamente a reclamação:
+    # "Total em Rend. F" cortado, "Retorno mêsAcumulado" grudado)
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), topMargin=1.3 * cm, bottomMargin=1.3 * cm,
+                             leftMargin=1.3 * cm, rightMargin=1.3 * cm)
     styles = getSampleStyleSheet()
     titulo = ParagraphStyle("titulo", parent=styles["Heading1"], fontSize=15, spaceAfter=2)
     subtitulo = ParagraphStyle("subtitulo", parent=styles["Normal"], fontSize=9,
                                 textColor=colors.HexColor("#5b6b7c"), spaceAfter=10)
     secao = ParagraphStyle("secao", parent=styles["Heading2"], fontSize=12, spaceBefore=16, spaceAfter=6)
+    destaque = ParagraphStyle("destaque", parent=styles["Normal"], fontSize=9.5, spaceAfter=10)
     nota = ParagraphStyle("nota", parent=styles["Normal"], fontSize=8,
                            textColor=colors.HexColor("#5b6b7c"), spaceBefore=14, alignment=TA_LEFT)
+    # cabeçalho de tabela via Paragraph (não string pura) — é o que garante que um título
+    # comprido QUEBRA linha dentro da coluna em vez de ser cortado ou grudar no vizinho
+    estilo_cab = ParagraphStyle("cab", parent=styles["Normal"], fontSize=7.6, leading=9,
+                                 textColor=colors.white, fontName="Helvetica-Bold", alignment=TA_CENTER)
+    estilo_nome = ParagraphStyle("nomecel", parent=styles["Normal"], fontSize=7.3, leading=8.6)
+
+    def cab(txt):
+        return Paragraph(txt, estilo_cab)
 
     story = [
         Paragraph("Relatório de Rentabilidade", titulo),
@@ -3038,9 +3054,7 @@ def gerar_pdf_relatorio_rentabilidade(carteira, data):
 
     estilo_tabela = TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1b2532")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTSIZE", (0, 0), (-1, -1), 7.3),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 1), (-1, -1), 7.5),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f2f4f7")]),
         ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#d7dee6")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -3051,46 +3065,72 @@ def gerar_pdf_relatorio_rentabilidade(carteira, data):
     chave_atual = next((k for k in reversed(chaves_ordenadas) if meses[k]["tem_dado"]), None)
     mes_atual = meses.get(chave_atual) if chave_atual else None
 
+    # "Total recebido" junta dividendo de ação + rendimento de FII (que já vêm somados em
+    # 'dividendos') + aluguel + JCP — o pedido foi "quanto eu recebi", não a quebra por
+    # classe de provento, que já tem telas próprias pra isso dentro do app
+    def total_recebido_mes(m):
+        return (m.get("dividendos") or 0) + (m.get("aluguel") or 0) + (m.get("jcp") or 0)
+
     total_aportes = sum(m["aportes"] for m in meses.values())
     total_resgates = sum(m["resgates"] for m in meses.values())
-    total_dividendos = sum(m["dividendos"] for m in meses.values())
-    total_aluguel = sum(m.get("aluguel", 0) for m in meses.values())
-    total_jcp = sum(m.get("jcp", 0) for m in meses.values())
-    total_rendimento_fii = sum(m.get("rendimento_fii", 0) for m in meses.values())
+    total_recebido = sum(total_recebido_mes(m) for m in meses.values())
+
+    # Resultado de opções por mês (fechamento) — mesma conta que já alimenta a apuração de
+    # IR (calcular_ir_opcoes/_resultado_opcao_para_ir): exclui abertas e exercidas (o
+    # prêmio de uma exercida já faz parte do resultado da AÇÃO, contar aqui de novo
+    # duplicaria). É dinheiro de verdade entrando pela venda de opções, por isso entra
+    # no relatório de rentabilidade também — não é só IR.
+    opcoes_por_mes = {}
+    for o in (ops or []):
+        resultado = _resultado_opcao_para_ir(o)
+        if resultado is None:
+            continue
+        fech = o.data_fechamento or o.data_vencimento
+        mes_op = (fech or "")[:7]
+        if not mes_op:
+            continue
+        opcoes_por_mes[mes_op] = opcoes_por_mes.get(mes_op, 0.0) + resultado
+    total_opcoes = sum(opcoes_por_mes.values())
 
     story.append(Paragraph("Resumo geral", secao))
-    dados_resumo = [["Patrimônio atual", "Retorno acumulado", "Total aportado",
-                     "Total resgatado", "Total em dividendos", "Total em aluguel", "Total em JCP",
-                     "Total em Rend. FII"]]
+    dados_resumo = [[cab("Patrimônio atual"), cab("Retorno acumulado"), cab("Total aportado"),
+                     cab("Total resgatado"), cab("Total recebido (dividendo + aluguel + JCP)"),
+                     cab("Resultado em opções")]]
     dados_resumo.append([
         fmt(mes_atual["patrimonio"]) if mes_atual else "—",
         fmt_pct(mes_atual["acumulado"]) if mes_atual else "—",
-        fmt(total_aportes), fmt(total_resgates), fmt(total_dividendos), fmt(total_aluguel),
-        fmt(total_jcp), fmt(total_rendimento_fii),
+        fmt(total_aportes), fmt(total_resgates), fmt(total_recebido), fmt(total_opcoes),
     ])
-    t0 = Table(dados_resumo, colWidths=[2.3 * cm] * 8)
+    t0 = Table(dados_resumo, colWidths=[4.3 * cm] * 6)
     t0.setStyle(estilo_tabela)
     story.append(t0)
+
+    # Melhor e pior mês (por retorno mensal) — só entre os meses com dado de verdade
+    meses_com_rent = [(k, m) for k, m in meses.items() if m["tem_dado"] and m["rent"] is not None]
+    if meses_com_rent:
+        melhor_k, melhor_m = max(meses_com_rent, key=lambda kv: kv[1]["rent"])
+        pior_k, pior_m = min(meses_com_rent, key=lambda kv: kv[1]["rent"])
+        story.append(Paragraph(
+            f"<b>Melhor mês:</b> {_fmt_mes_pdf(melhor_k)} ({fmt_pct(melhor_m['rent'])}) &nbsp;&nbsp;·&nbsp;&nbsp; "
+            f"<b>Pior mês:</b> {_fmt_mes_pdf(pior_k)} ({fmt_pct(pior_m['rent'])})", destaque))
 
     for ano in data.get("anos") or []:
         chaves_ano = [k for k in chaves_ordenadas if k.startswith(str(ano))]
         if not chaves_ano:
             continue
         story.append(Paragraph(f"Ano-calendário {ano}", secao))
-        dados = [["Mês", "Patrimônio", "Aportes", "Resgates", "Dividendos", "Aluguel", "JCP",
-                  "Rend. FII", "Retorno mês", "Acumulado"]]
+        dados = [[cab("Mês"), cab("Patrimônio"), cab("Aportes"), cab("Resgates"),
+                  cab("Total recebido"), cab("Opções"), cab("Retorno mês"), cab("Acumulado")]]
         for k in chaves_ano:
             m = meses[k]
             dados.append([
                 _fmt_mes_pdf(k), fmt(m["patrimonio"]), fmt(m["aportes"]), fmt(m["resgates"]),
-                fmt(m["dividendos"]), fmt(m.get("aluguel", 0)), fmt(m.get("jcp", 0)),
-                fmt(m.get("rendimento_fii", 0)),
+                fmt(total_recebido_mes(m)), fmt(opcoes_por_mes.get(k, 0.0)),
                 fmt_pct(m["rent"]) if m["tem_dado"] else "—",
                 fmt_pct(m["acumulado"]) if m["tem_dado"] else "—",
             ])
         t = Table(dados, repeatRows=1,
-                   colWidths=[1.2 * cm, 1.9 * cm, 1.6 * cm, 1.6 * cm, 1.6 * cm, 1.4 * cm, 1.4 * cm,
-                              1.4 * cm, 1.6 * cm, 1.6 * cm])
+                   colWidths=[1.8 * cm, 3 * cm, 2.6 * cm, 2.6 * cm, 2.8 * cm, 2.6 * cm, 2.4 * cm, 2.4 * cm])
         t.setStyle(estilo_tabela)
         story.append(t)
         story.append(Spacer(1, 4))
@@ -3098,21 +3138,69 @@ def gerar_pdf_relatorio_rentabilidade(carteira, data):
     if mes_atual:
         linhas_atuais = [l for l in mes_atual["linhas"] if l["mostrar"]]
         if linhas_atuais:
+            classe_por_ativo = {a["id"]: (a.get("classe") or "—") for a in (data.get("ativos") or [])}
             story.append(Paragraph(f"Composição atual ({_fmt_mes_pdf(chave_atual)})", secao))
-            dados = [["Ativo", "Saldo", "Peso", "Retorno no mês"]]
+
+            # gráfico de pizza por classe — a mesma régua que a tela de Rebalanceamento usa
+            # (Ações, FII, Tesouro Direto, Caixa, Renda Fixa...), só que resumida visualmente
+            soma_por_classe = {}
+            for l in linhas_atuais:
+                classe = classe_por_ativo.get(l["ativo_id"], "—")
+                soma_por_classe[classe] = soma_por_classe.get(classe, 0.0) + (l["final"] or 0)
+            classes_ordenadas = sorted(soma_por_classe.items(), key=lambda kv: kv[1], reverse=True)
+            total_patrimonio = sum(v for _, v in classes_ordenadas) or 1
+            paleta = [colors.HexColor(c) for c in
+                      ["#5b8def", "#2dd4bf", "#f5b754", "#f87171", "#c084fc", "#34d399",
+                       "#22d3ee", "#eab308", "#94a3b8", "#fb7185"]]
+
+            desenho = Drawing(480, 190)
+            pizza = Pie()
+            pizza.x, pizza.y = 15, 10
+            pizza.width, pizza.height = 170, 170
+            pizza.data = [v for _, v in classes_ordenadas]
+            pizza.labels = [f"{v / total_patrimonio * 100:.0f}%" for _, v in classes_ordenadas]
+            pizza.simpleLabels = 1
+            pizza.sideLabels = 0
+            for i in range(len(classes_ordenadas)):
+                pizza.slices[i].fillColor = paleta[i % len(paleta)]
+                pizza.slices[i].strokeColor = colors.white
+                pizza.slices[i].strokeWidth = 1
+            desenho.add(pizza)
+
+            legenda = Legend()
+            legenda.x, legenda.y = 215, 165
+            legenda.dx, legenda.dy = 8, 8
+            legenda.fontName = "Helvetica"
+            legenda.fontSize = 8
+            legenda.deltay = 13
+            legenda.alignment = "right"
+            legenda.colorNamePairs = [
+                (paleta[i % len(paleta)], f"{nome} — {fmt(valor)} ({valor / total_patrimonio * 100:.1f}%)")
+                for i, (nome, valor) in enumerate(classes_ordenadas)
+            ]
+            desenho.add(legenda)
+            story.append(desenho)
+            story.append(Spacer(1, 6))
+
+            dados = [[cab("Ativo"), cab("Classe"), cab("Saldo"), cab("Peso"), cab("Retorno no mês")]]
             for l in sorted(linhas_atuais, key=lambda x: x["final"], reverse=True):
                 dados.append([
-                    l["nome"], fmt(l["final"]), f"{l['peso'] * 100:.1f}%",
+                    Paragraph(l["nome"], estilo_nome),
+                    classe_por_ativo.get(l["ativo_id"], "—"),
+                    fmt(l["final"]), f"{l['peso'] * 100:.1f}%",
                     fmt_pct(l["rent"]),
                 ])
-            t3 = Table(dados, repeatRows=1, colWidths=[5 * cm, 3.5 * cm, 2.5 * cm, 3.5 * cm])
+            t3 = Table(dados, repeatRows=1, colWidths=[6 * cm, 3.5 * cm, 3.5 * cm, 2.5 * cm, 3.5 * cm])
             t3.setStyle(estilo_tabela)
             story.append(t3)
 
     story.append(Paragraph(
         "Retorno do mês = (Valor final + Resgates + Proventos) / (Saldo base + Aportes) − 1. "
         "O acumulado é a capitalização composta dos retornos mensais desde o primeiro lançamento "
-        "da carteira. Documento de apoio ao controle pessoal, não é documento fiscal oficial.",
+        "da carteira. Resultado em opções = prêmio líquido das operações fechadas no mês (pó ou "
+        "recompra) — opções exercidas entram no resultado da própria ação, não aqui, pra não "
+        "contar o prêmio duas vezes. Documento de apoio ao controle pessoal, não é documento "
+        "fiscal oficial.",
         nota))
 
     doc.build(story)
@@ -3125,7 +3213,8 @@ def api_rent_relatorio_pdf(cid):
     c = get_carteira_or_404(cid)
     require_owner(c)
     data = rent_compute(cid)
-    pdf_bytes = gerar_pdf_relatorio_rentabilidade(c, data)
+    ops = OpcaoOp.query.filter_by(carteira_id=cid).all()
+    pdf_bytes = gerar_pdf_relatorio_rentabilidade(c, data, ops)
     nome_arquivo = f"rentabilidade_{c.nome}_{datetime.now().strftime('%Y%m%d')}.pdf" \
         .replace(" ", "_").replace("/", "-")
     return send_file(io.BytesIO(pdf_bytes), mimetype="application/pdf",

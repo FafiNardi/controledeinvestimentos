@@ -123,12 +123,16 @@
   <div class="group-label">A Matriz (Ações)</div>
   <p class="intro">
     Cada ponto é uma ação sua: pra cima, melhor a <b>qualidade</b> (ROE + crescimento de lucro +
-    consistência de dividendos); pra direita, mais <b>barata</b> frente ao preço teto (a mesma
-    distância que a aba Preço Teto já calcula — o menor teto entre os métodos preenchidos).
-    Só ações por enquanto — FII, Tesouro Direto e Caixa não têm os mesmos indicadores de
-    qualidade, então ficam de fora dessa visão por ora.
+    consistência de dividendos); pra direita, mais <b>barata</b> frente ao preço teto do método
+    escolhido abaixo. Só ações por enquanto — FII, Tesouro Direto e Caixa não têm os mesmos
+    indicadores de qualidade, então ficam de fora dessa visão por ora.
   </p>
   <div class="filtros">
+    <label class="ctx-label">Método de preço teto
+      <select id="selMetodoTeto" onchange="mudarMetodoMatriz()"></select>
+    </label>
+    <span class="muted" id="descMetodoMatriz" style="font-size:11.5px;max-width:420px"></span>
+    <div class="topbar-spacer"></div>
     <span class="muted" id="statusMatriz" style="font-size:11.5px"></span>
   </div>
   <div class="painel-matriz">
@@ -204,6 +208,7 @@ async function load(){
   MOEDA = (DATA.carteira && DATA.carteira.moeda) || 'BRL';
   document.getElementById('roBadge').innerHTML = EDIT ? '' :
     `<span class="ro-badge">👁 Somente leitura · de ${DATA.carteira.dono}</span>`;
+  popularSelMetodo();
   renderMatriz();
 }
 
@@ -211,9 +216,7 @@ async function load(){
 // aba Preço Teto — ver templates/preco_teto.html, tetosDoAtivo() — copiado aqui pra calcular
 // o eixo "preço"; não existe endpoint próprio, os dois lêem a mesma /preco-teto)
 function isFII(classe){ return (classe||'').toLowerCase().includes('fii'); }
-function isFIIDePapel(classe, segmento){ return isFII(classe) && (segmento||'').trim().toLowerCase()==='papel'; }
 function yieldPadrao(classe){ return isFII(classe) ? 12 : 6; }
-function fatorAgioPadrao(classe, segmento){ return isFIIDePapel(classe, segmento) ? 0.95 : 1; }
 function tetoBazin(dados, classe){
   const div12 = dados.dividendos_12m || 0;
   const yield_ = dados.yield_minimo != null ? dados.yield_minimo : yieldPadrao(classe);
@@ -251,29 +254,34 @@ function tetoGraham(dados){
   if(lpa <= 0 || vpa <= 0) return null;
   return Math.sqrt(22.5*lpa*vpa) * (1 - (dados.margem_seguranca||0)/100);
 }
-function tetoPatrimonial(dados, classe, segmento){
-  const vpa = dados.vpa || 0;
-  if(vpa <= 0) return null;
-  const fatorAgio = dados.fator_agio != null ? dados.fator_agio : fatorAgioPadrao(classe, segmento);
-  return vpa * fatorAgio;
+// Métodos de preço teto que fazem sentido pra AÇÃO (Patrimonial e IPCA+ são pensados pra FII,
+// ficam de fora aqui). O usuário escolhe um fixo no seletor — a matriz não decide mais sozinha
+// qual é "o melhor" entre eles, é intencional poder comparar o gráfico método a método.
+const METODOS_MATRIZ = {
+  bazin: {nome:'Bazin', desc:'Dividendos 12m ÷ yield mínimo.', calc:a=>tetoBazin(a.premissas.bazin||{}, a.classe)},
+  barsi: {nome:'Barsi', desc:'Média anual de dividendos (60m) ÷ yield mínimo.', calc:a=>tetoBarsi(a.premissas.barsi||{}, a.classe)},
+  fluxo_descontado: {nome:'Fluxo Descontado', desc:'LPA projetado 1 ano à frente, descontado pela taxa exigida menos a perpetuidade.', calc:a=>tetoFluxoDescontado(a.premissas.fluxo_descontado||{})},
+  cresc5: {nome:'Crescimento Histórico', desc:'Dividendo projetado pelo crescimento médio do lucro (5a) ÷ yield mínimo.', calc:a=>tetoCrescimentoHistorico(a.premissas.cresc5||{})},
+  graham: {nome:'Graham', desc:'Raiz de 22,5 × LPA × VPA.', calc:a=>tetoGraham(a.premissas.graham||{})},
+};
+let METODO_MATRIZ = localStorage.getItem('metodoMatriz') || 'bazin';
+if(!METODOS_MATRIZ[METODO_MATRIZ]) METODO_MATRIZ = 'bazin';
+
+function popularSelMetodo(){
+  const sel = document.getElementById('selMetodoTeto');
+  if(sel.options.length) return;  // só monta uma vez
+  sel.innerHTML = Object.entries(METODOS_MATRIZ).map(([k,v])=>`<option value="${k}">${v.nome}</option>`).join('');
+  sel.value = METODO_MATRIZ;
+  document.getElementById('descMetodoMatriz').textContent = METODOS_MATRIZ[METODO_MATRIZ].desc;
 }
-function tetoIpcaFii(dados){
-  const vpa = dados.vpa || 0, anos = dados.anos || 0;
-  if(vpa <= 0 || anos <= 0) return null;
-  const taxaNominal = (1+(dados.taxa_real||0)/100)*(1+(dados.ipca_12m||0)/100) - 1;
-  const taxaExigida = taxaNominal*(1-(dados.ir_resgate!=null?dados.ir_resgate:15)/100) + (dados.premio_risco!=null?dados.premio_risco:1)/100;
-  if(taxaExigida <= 0) return null;
-  const valorFuturo = vpa*Math.pow(1+(dados.ipca_12m||0)/100,anos) + (dados.dividendo_anual||0)*anos;
-  return valorFuturo / Math.pow(1+taxaExigida, anos);
+function mudarMetodoMatriz(){
+  METODO_MATRIZ = document.getElementById('selMetodoTeto').value;
+  localStorage.setItem('metodoMatriz', METODO_MATRIZ);
+  document.getElementById('descMetodoMatriz').textContent = METODOS_MATRIZ[METODO_MATRIZ].desc;
+  renderMatriz();
 }
-function melhorTeto(a){
-  const tetos = [
-    tetoBazin(a.premissas.bazin||{}, a.classe), tetoBarsi(a.premissas.barsi||{}, a.classe),
-    tetoFluxoDescontado(a.premissas.fluxo_descontado||{}), tetoCrescimentoHistorico(a.premissas.cresc5||{}),
-    tetoGraham(a.premissas.graham||{}), tetoPatrimonial(a.premissas.patrimonial||{}, a.classe, a.segmento),
-    tetoIpcaFii(a.premissas.ipca_fii||{}),
-  ].filter(v=>v!=null);
-  return tetos.length ? Math.min(...tetos) : null;
+function tetoDoMetodoEscolhido(a){
+  return METODOS_MATRIZ[METODO_MATRIZ].calc(a);
 }
 function distanciaPreco(teto, precoAtual){
   if(teto==null || !precoAtual) return null;
@@ -317,7 +325,7 @@ function renderMatriz(){
   const pontos = [];
   const semDado = [];
   ativos.forEach(a=>{
-    const teto = melhorTeto(a);
+    const teto = tetoDoMetodoEscolhido(a);
     const dist = distanciaPreco(teto, a.preco);
     const qualidade = qualidadeAtivo(a);
     if(dist==null || qualidade==null){ semDado.push(a.ticker); return; }
@@ -328,9 +336,10 @@ function renderMatriz(){
   if(semDado.length){
     avisoEl.style.display = '';
     avisoEl.textContent = `⚠ ${semDado.length} ação${semDado.length===1?'':'ões'} sem dado suficiente `+
-      `(falta algum método de preço teto preenchido, ou ROE/crescimento de lucro no Investidor10) — `+
-      `não ${semDado.length===1?'aparece':'aparecem'}: ${semDado.join(', ')}. Preencha na aba Preço Teto `+
-      `(botão 🔄 de cada ativo, ou "⚡ Calcular tudo").`;
+      `(falta preencher o método "${METODOS_MATRIZ[METODO_MATRIZ].nome}" na aba Preço Teto, ou `+
+      `ROE/crescimento de lucro do Investidor10) — não ${semDado.length===1?'aparece':'aparecem'}: `+
+      `${semDado.join(', ')}. Preencha na aba Preço Teto (botão 🔄 de cada ativo, ou "⚡ Calcular tudo") `+
+      `ou troque o método acima.`;
   } else {
     avisoEl.style.display = 'none';
   }

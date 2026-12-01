@@ -3595,6 +3595,17 @@ def preco_teto():
     return render_template("preco_teto.html", usuario=current_user.nome)
 
 
+@app.route("/matriz")
+@login_required
+def matriz():
+    """Matriz qualidade × preço (ações, por enquanto) — reaproveita os mesmos dados da
+    aba Preço Teto (/api/carteira/<cid>/preco-teto), sem endpoint novo nenhum: eixo
+    'preço' usa a mesma distância do melhor teto já calculada lá, eixo 'qualidade' é um
+    score novo (ROE + crescimento de lucro + consistência de dividendos), tudo calculado
+    no próprio JavaScript da página, igual o resto do Preço Teto já faz."""
+    return render_template("matriz.html", usuario=current_user.nome)
+
+
 @app.route("/backtest")
 @login_required
 def backtest():

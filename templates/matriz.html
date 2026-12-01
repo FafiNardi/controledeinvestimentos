@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Matriz • Carteira</title>
+<script>if(localStorage.getItem('tema')==='light') document.documentElement.setAttribute('data-theme','light');</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --bg:#0a0f16; --panel:#131b25; --panel2:#1b2532; --line:#26313f;
+    --txt:#e9eef4; --muted:#8ca0b3; --accent:#2dd4bf; --blue:#5b8def;
+    --green:#34d399; --red:#f87171; --amber:#f5b754; --purple:#c084fc;
+    --page-a:var(--purple); --page-b:var(--blue); --tab-txt-on:#1a0a2b;
+  }
+  html[data-theme="light"]{
+    --bg:#f2f4f7; --panel:#ffffff; --panel2:#eaeef3; --line:#d7dee6;
+    --txt:#16202b; --muted:#5b6b7c; --accent:#0f9d8c; --blue:#3b66d1;
+    --green:#16a34a; --red:#dc2626; --amber:#b45309; --purple:#9333ea;
+    --tab-txt-on:#fff;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:'Manrope',-apple-system,Segoe UI,Roboto,sans-serif;
+       background:var(--bg);color:var(--txt);font-size:13.5px}
+  .stat .v,td,td input{font-family:'IBM Plex Mono',ui-monospace,Consolas,monospace;
+       font-variant-numeric:tabular-nums}
+  select,input{background:var(--panel2);border:1px solid var(--line);color:var(--txt);
+             border-radius:7px;padding:6px 8px;font-size:13px;font-family:inherit}
+  button{background:var(--blue);color:#fff;border:0;border-radius:7px;
+         padding:8px 14px;font-size:13px;cursor:pointer;font-weight:700;font-family:inherit}
+  button:hover{filter:brightness(1.1)}
+  button.ghost{background:var(--panel2);border:1px solid var(--line);color:var(--txt)}
+  .ro-badge{background:rgba(245,158,11,.15);color:var(--amber);padding:4px 10px;
+            border-radius:20px;font-size:11px;font-weight:700}
+  .topbar{background:var(--panel);border-bottom:1px solid var(--line)}
+  .topbar-row{display:flex;align-items:center;gap:10px;padding:11px 24px;flex-wrap:wrap}
+  .topbar-row.context{background:var(--panel2);border-top:1px solid var(--line);
+                       padding:10px 24px;row-gap:8px}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:15px;color:var(--txt);
+         letter-spacing:-.01em;flex-shrink:0}
+  .brand .mark{width:22px;height:22px;border-radius:7px;flex-shrink:0;
+               background:linear-gradient(135deg,var(--page-a),var(--page-b))}
+  .tabs-nav{display:flex;flex-wrap:wrap;gap:2px;background:var(--bg);padding:3px;border-radius:10px;
+            border:1px solid var(--line)}
+  .tab-link{background:none;border:0;color:var(--muted);padding:7px 13px;border-radius:7px;
+            font-weight:700;font-size:12.5px;cursor:pointer;font-family:inherit;
+            display:flex;align-items:center;gap:6px;white-space:nowrap}
+  .nav-badge{display:inline-block;margin-left:5px;background:var(--red);color:#fff;border-radius:999px;
+             padding:1px 6px;font-size:10px;font-weight:800;line-height:1.4;vertical-align:1px}
+  .tab-link:hover:not(.on){background:var(--panel2);color:var(--txt)}
+  .tab-link.on{background:var(--page-a);color:var(--tab-txt-on);cursor:default}
+  .topbar-spacer{flex:1;min-width:4px}
+  .icon-btn{width:32px;height:32px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);
+            color:var(--txt);display:flex;align-items:center;justify-content:center;cursor:pointer;
+            font-size:14px;flex-shrink:0}
+  .icon-btn:hover{background:var(--bg)}
+  .user-chip{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;padding:6px 12px;
+             border-radius:20px;background:var(--panel2);border:1px solid var(--line);flex-shrink:0;
+             white-space:nowrap}
+  .user-chip a{color:var(--muted);text-decoration:none;font-weight:700}
+  .user-chip a:hover{color:var(--red)}
+  .ctx-label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;font-weight:700;
+             flex-shrink:0}
+  .ctx-label select{max-width:240px}
+
+  .wrap{padding:0 24px 40px;max-width:1100px}
+  .muted{color:var(--muted)}
+  .pos{color:var(--green)} .neg{color:var(--red)}
+  .group-label{display:flex;align-items:center;gap:10px;font-size:11px;font-weight:700;
+               letter-spacing:.05em;text-transform:uppercase;color:var(--muted);
+               padding:26px 0 10px}
+  .group-label::after{content:"";flex:1;height:1px;background:var(--line)}
+  .intro{font-size:13px;color:var(--muted);max-width:720px;line-height:1.55;margin:4px 0 16px}
+  .intro b{color:var(--txt)}
+  .painel-matriz{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);
+                 box-shadow:0 1px 2px rgba(0,0,0,.12);padding:18px}
+  .matriz-svg-wrap{position:relative}
+  .ponto{cursor:pointer}
+  .ponto circle{stroke:var(--panel);stroke-width:1.5}
+  .ponto:hover circle{stroke:var(--txt);stroke-width:2}
+  .rotulo-eixo{font-size:11px;fill:var(--muted);font-weight:700}
+  .rotulo-regiao{font-size:10.5px;fill:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+  .tooltip-matriz{position:absolute;pointer-events:none;background:var(--panel2);border:1px solid var(--line);
+                  border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 4px 12px rgba(0,0,0,.25);
+                  display:none;z-index:5;min-width:150px}
+  .tooltip-matriz b{display:block;font-size:13px;margin-bottom:3px}
+  .legenda-matriz{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;font-size:11.5px;color:var(--muted)}
+  .legenda-item{display:flex;align-items:center;gap:6px}
+  .legenda-dot{width:9px;height:9px;border-radius:50%;display:inline-block}
+  .aviso-dados{background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+               padding:10px 14px;font-size:12px;color:var(--muted);margin-top:14px}
+  .filtros{display:flex;gap:10px;align-items:center;padding:6px 0 10px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-row">
+    <div class="brand"><span class="mark"></span>Matriz</div>
+    <nav class="tabs-nav">
+      <button class="tab-link" onclick="location.href='/rentabilidade'">📈 Rentabilidade</button>
+      <button class="tab-link" onclick="location.href='/opcoes'">🎯 Opções<span id="badgeOpcoesVencendo" class="nav-badge" style="display:none"></span></button>
+      <button class="tab-link" onclick="location.href='/'">📊 Rebalanceamento</button>
+      <button class="tab-link" onclick="location.href='/preco-teto'">🏷️ Preço Teto</button>
+      <button class="tab-link on">📐 Matriz</button>
+      <button class="tab-link" onclick="location.href='/numero-magico'">🔢 Número Mágico</button>
+      <button class="tab-link" onclick="location.href='/yield-on-cost'">💰 Yield on Cost</button>
+      <button class="tab-link" onclick="location.href='/backtest'">🧪 BackTest</button>
+      <button class="tab-link" onclick="location.href='/imposto-renda'">🧾 Imposto de Renda</button>
+    </nav>
+    <div class="topbar-spacer"></div>
+    <button class="icon-btn" id="btnTema" onclick="toggleTema()" title="Alternar tema claro/escuro">🌙</button>
+    <div class="user-chip">👤 {{ usuario }} · <a href="/logout">sair</a></div>
+  </div>
+  <div class="topbar-row context">
+    <label class="ctx-label">Carteira
+      <select id="selCarteira" onchange="trocarCarteira()"></select>
+    </label>
+    <span id="roBadge"></span>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="group-label">A Matriz (Ações)</div>
+  <p class="intro">
+    Cada ponto é uma ação sua: pra cima, melhor a <b>qualidade</b> (ROE + crescimento de lucro +
+    consistência de dividendos); pra direita, mais <b>barata</b> frente ao preço teto (a mesma
+    distância que a aba Preço Teto já calcula — o menor teto entre os métodos preenchidos).
+    Só ações por enquanto — FII, Tesouro Direto e Caixa não têm os mesmos indicadores de
+    qualidade, então ficam de fora dessa visão por ora.
+  </p>
+  <div class="filtros">
+    <span class="muted" id="statusMatriz" style="font-size:11.5px"></span>
+  </div>
+  <div class="painel-matriz">
+    <div class="matriz-svg-wrap" id="matrizWrap"></div>
+    <div class="legenda-matriz">
+      <div class="legenda-item"><span class="legenda-dot" style="background:var(--green)"></span> Barato</div>
+      <div class="legenda-item"><span class="legenda-dot" style="background:var(--muted)"></span> Justo</div>
+      <div class="legenda-item"><span class="legenda-dot" style="background:var(--red)"></span> Caro</div>
+    </div>
+  </div>
+  <div class="aviso-dados" id="avisoDados" style="display:none"></div>
+</div>
+
+<script>
+let CID = null, DATA = { ativos: [] }, EDIT = false, MOEDA = 'BRL';
+
+const BRL = v => (MOEDA==='USD'?'US$ ':'R$ ') + (v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
+
+function toggleTema(){
+  const claro = document.documentElement.getAttribute('data-theme')==='light';
+  if(claro){ document.documentElement.removeAttribute('data-theme'); localStorage.setItem('tema','dark'); }
+  else { document.documentElement.setAttribute('data-theme','light'); localStorage.setItem('tema','light'); }
+  document.getElementById('btnTema').textContent = claro ? '🌙' : '☀️';
+}
+if(localStorage.getItem('tema')==='light') document.getElementById('btnTema').textContent = '☀️';
+
+async function atualizarBadgeOpcoes(){
+  if(!CID) return;
+  try{
+    const r = await fetch('/api/carteira/'+CID+'/opcoes/vencendo-count');
+    if(!r.ok) return;
+    const d = await r.json();
+    const b = document.getElementById('badgeOpcoesVencendo');
+    if(!b) return;
+    if(d.count>0){ b.textContent = d.count; b.style.display = ''; }
+    else b.style.display = 'none';
+  } catch(e){ /* sem badge, sem drama */ }
+}
+async function carregarCarteiras(){
+  const r = await fetch('/api/carteiras'); const d = await r.json();
+  const sel = document.getElementById('selCarteira');
+  if(!d.carteiras.length){ sel.innerHTML='<option>— crie uma carteira no Rebalanceamento —</option>'; return; }
+  sel.innerHTML = d.carteiras.map(c=>
+    `<option value="${c.id}">${c.nome}${c.minha?' (minha)':' · '+c.dono}</option>`).join('');
+  if(!CID || !d.carteiras.find(c=>c.id===CID)){
+    const salva = parseInt(localStorage.getItem('ultimaCarteiraId'));
+    const existeSalva = d.carteiras.find(c=>c.id===salva);
+    const minha = d.carteiras.find(c=>c.minha);
+    CID = existeSalva ? salva : (minha || d.carteiras[0]).id;
+  }
+  sel.value = CID;
+  localStorage.setItem('ultimaCarteiraId', CID);
+  await load();
+}
+async function trocarCarteira(){
+  CID = parseInt(document.getElementById('selCarteira').value);
+  if(CID) localStorage.setItem('ultimaCarteiraId', CID);
+  await load();
+}
+
+async function load(){
+  atualizarBadgeOpcoes();
+  let r;
+  try{
+    r = await fetch('/api/carteira/'+CID+'/preco-teto');
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    DATA = await r.json();
+  } catch(e){
+    alert('Não consegui carregar essa carteira (falha de rede ou servidor). Tente de novo.');
+    return;
+  }
+  EDIT = DATA.editavel;
+  MOEDA = (DATA.carteira && DATA.carteira.moeda) || 'BRL';
+  document.getElementById('roBadge').innerHTML = EDIT ? '' :
+    `<span class="ro-badge">👁 Somente leitura · de ${DATA.carteira.dono}</span>`;
+  renderMatriz();
+}
+
+// ---------------------------------------------------------------- cálculos (mesma régua da
+// aba Preço Teto — ver templates/preco_teto.html, tetosDoAtivo() — copiado aqui pra calcular
+// o eixo "preço"; não existe endpoint próprio, os dois lêem a mesma /preco-teto)
+function isFII(classe){ return (classe||'').toLowerCase().includes('fii'); }
+function isFIIDePapel(classe, segmento){ return isFII(classe) && (segmento||'').trim().toLowerCase()==='papel'; }
+function yieldPadrao(classe){ return isFII(classe) ? 12 : 6; }
+function fatorAgioPadrao(classe, segmento){ return isFIIDePapel(classe, segmento) ? 0.95 : 1; }
+function tetoBazin(dados, classe){
+  const div12 = dados.dividendos_12m || 0;
+  const yield_ = dados.yield_minimo != null ? dados.yield_minimo : yieldPadrao(classe);
+  if(!div12 || !yield_) return null;
+  return div12 / (yield_/100);
+}
+function tetoBarsi(dados, classe){
+  const div60 = dados.dividendos_60m || 0;
+  const yield_ = dados.yield_minimo != null ? dados.yield_minimo : yieldPadrao(classe);
+  if(!div60 || !yield_) return null;
+  return (div60/5) / (yield_/100);
+}
+function tetoFluxoDescontado(dados){
+  const fluxo = dados.fluxo_atual || 0;
+  if(!fluxo) return null;
+  const perpetuidade = dados.crescimento_perpetuidade != null ? dados.crescimento_perpetuidade : 3;
+  let crescimento = dados.crescimento_manual;
+  if(crescimento==null || crescimento===0){
+    crescimento = (dados.roe && dados.payout!=null) ? dados.roe * ((100-dados.payout)/100) : 0;
+  }
+  const fluxoAno1 = fluxo * (1 + crescimento/100);
+  const taxaFinal = ((dados.juro_titulo||0) + (dados.ipca_estimado||0)) - perpetuidade;
+  if(taxaFinal <= 0) return null;
+  return fluxoAno1 / (taxaFinal/100);
+}
+function tetoCrescimentoHistorico(dados){
+  const divAtual = dados.dividendos_12m || 0;
+  if(!divAtual) return null;
+  const yieldMin = dados.yield_minimo != null ? dados.yield_minimo : 8;
+  if(!yieldMin) return null;
+  return (divAtual * (1 + (dados.crescimento_lucro||0)/100)) / (yieldMin/100);
+}
+function tetoGraham(dados){
+  const lpa = dados.lpa || 0, vpa = dados.vpa || 0;
+  if(lpa <= 0 || vpa <= 0) return null;
+  return Math.sqrt(22.5*lpa*vpa) * (1 - (dados.margem_seguranca||0)/100);
+}
+function tetoPatrimonial(dados, classe, segmento){
+  const vpa = dados.vpa || 0;
+  if(vpa <= 0) return null;
+  const fatorAgio = dados.fator_agio != null ? dados.fator_agio : fatorAgioPadrao(classe, segmento);
+  return vpa * fatorAgio;
+}
+function tetoIpcaFii(dados){
+  const vpa = dados.vpa || 0, anos = dados.anos || 0;
+  if(vpa <= 0 || anos <= 0) return null;
+  const taxaNominal = (1+(dados.taxa_real||0)/100)*(1+(dados.ipca_12m||0)/100) - 1;
+  const taxaExigida = taxaNominal*(1-(dados.ir_resgate!=null?dados.ir_resgate:15)/100) + (dados.premio_risco!=null?dados.premio_risco:1)/100;
+  if(taxaExigida <= 0) return null;
+  const valorFuturo = vpa*Math.pow(1+(dados.ipca_12m||0)/100,anos) + (dados.dividendo_anual||0)*anos;
+  return valorFuturo / Math.pow(1+taxaExigida, anos);
+}
+function melhorTeto(a){
+  const tetos = [
+    tetoBazin(a.premissas.bazin||{}, a.classe), tetoBarsi(a.premissas.barsi||{}, a.classe),
+    tetoFluxoDescontado(a.premissas.fluxo_descontado||{}), tetoCrescimentoHistorico(a.premissas.cresc5||{}),
+    tetoGraham(a.premissas.graham||{}), tetoPatrimonial(a.premissas.patrimonial||{}, a.classe, a.segmento),
+    tetoIpcaFii(a.premissas.ipca_fii||{}),
+  ].filter(v=>v!=null);
+  return tetos.length ? Math.min(...tetos) : null;
+}
+function distanciaPreco(teto, precoAtual){
+  if(teto==null || !precoAtual) return null;
+  return (teto - precoAtual) / precoAtual * 100;
+}
+
+// Eixo "qualidade" — 0 a 100, reaproveitando dados já buscados no Investidor10 (ficam salvos
+// nas premissas do Fluxo Descontado e do Crescimento Histórico, mesmo sem o usuário ter
+// calculado o teto por esses métodos): ROE (0% a 25% vira 0 a 100 pontos) e crescimento de
+// lucro dos últimos 5 anos (-10% a 25% vira 0 a 100 pontos) — média dos que existirem, +10 de
+// bônus se pagou dividendo todo ano nos últimos 5 (sem interrupção). Simplificação proposital
+// (não é um score de mercado "oficial"), mas transparente — dá pra ver exatamente de onde vem.
+function normalizar(v, min, max){
+  const c = Math.max(min, Math.min(max, v));
+  return (c-min)/(max-min)*100;
+}
+function qualidadeAtivo(a){
+  const fd = a.premissas.fluxo_descontado || {};
+  const c5 = a.premissas.cresc5 || {};
+  const partes = [];
+  if(fd.roe) partes.push(normalizar(fd.roe, 0, 25));
+  if(c5.crescimento_lucro != null && c5.crescimento_lucro !== 0) partes.push(normalizar(c5.crescimento_lucro, -10, 25));
+  if(!partes.length) return null;
+  const media = partes.reduce((s,v)=>s+v,0) / partes.length;
+  const bonus = c5.dividendos_consistentes ? 10 : 0;
+  return Math.max(0, Math.min(100, media + bonus));
+}
+
+// ---------------------------------------------------------------- render
+const DOM_X = [-50, 100];   // distância do teto (%) — clampada só pra plotar, tooltip mostra o valor real
+const DOM_Y = [0, 100];     // score de qualidade
+const LIMITE_PRECO = 10;    // |dist| <= 10% = "justo"
+const LIMITE_QUALIDADE = [33, 66];
+
+function renderMatriz(){
+  const wrap = document.getElementById('matrizWrap');
+  const status = document.getElementById('statusMatriz');
+  const avisoEl = document.getElementById('avisoDados');
+  const ativos = (DATA.ativos||[]).filter(a=>!a.oculto && a.classe==='Ação');
+
+  const pontos = [];
+  const semDado = [];
+  ativos.forEach(a=>{
+    const teto = melhorTeto(a);
+    const dist = distanciaPreco(teto, a.preco);
+    const qualidade = qualidadeAtivo(a);
+    if(dist==null || qualidade==null){ semDado.push(a.ticker); return; }
+    pontos.push({ticker:a.ticker, preco:a.preco, teto, dist, qualidade});
+  });
+
+  status.textContent = `${pontos.length} ação${pontos.length===1?'':'ões'} no gráfico`;
+  if(semDado.length){
+    avisoEl.style.display = '';
+    avisoEl.textContent = `⚠ ${semDado.length} ação${semDado.length===1?'':'ões'} sem dado suficiente `+
+      `(falta algum método de preço teto preenchido, ou ROE/crescimento de lucro no Investidor10) — `+
+      `não ${semDado.length===1?'aparece':'aparecem'}: ${semDado.join(', ')}. Preencha na aba Preço Teto `+
+      `(botão 🔄 de cada ativo, ou "⚡ Calcular tudo").`;
+  } else {
+    avisoEl.style.display = 'none';
+  }
+
+  const W = 760, H = 460, PAD = 54;
+  const escalaX = v => PAD + (Math.max(DOM_X[0],Math.min(DOM_X[1],v)) - DOM_X[0]) / (DOM_X[1]-DOM_X[0]) * (W-PAD*2);
+  const escalaY = v => H-PAD - (Math.max(DOM_Y[0],Math.min(DOM_Y[1],v)) - DOM_Y[0]) / (DOM_Y[1]-DOM_Y[0]) * (H-PAD*2);
+
+  const xCaroFim = escalaX(-LIMITE_PRECO), xJustoFim = escalaX(LIMITE_PRECO);
+  const yAltaIni = escalaY(LIMITE_QUALIDADE[1]), yMediaIni = escalaY(LIMITE_QUALIDADE[0]);
+
+  const corFundoCaro = 'rgba(248,113,113,.10)', corFundoJusto = 'rgba(140,160,179,.07)',
+        corFundoBarato = 'rgba(52,211,153,.10)';
+
+  let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;max-height:520px" xmlns="http://www.w3.org/2000/svg">`;
+  // fundo das 3 colunas de preço
+  svg += `<rect x="${PAD}" y="${PAD}" width="${xCaroFim-PAD}" height="${H-2*PAD}" fill="${corFundoCaro}"/>`;
+  svg += `<rect x="${xCaroFim}" y="${PAD}" width="${xJustoFim-xCaroFim}" height="${H-2*PAD}" fill="${corFundoJusto}"/>`;
+  svg += `<rect x="${xJustoFim}" y="${PAD}" width="${W-PAD-xJustoFim}" height="${H-2*PAD}" fill="${corFundoBarato}"/>`;
+  // linhas de grade horizontais (qualidade)
+  [yAltaIni, yMediaIni].forEach(y=>{
+    svg += `<line x1="${PAD}" y1="${y}" x2="${W-PAD}" y2="${y}" stroke="var(--line)" stroke-width="1" stroke-dasharray="3,3"/>`;
+  });
+  // moldura
+  svg += `<rect x="${PAD}" y="${PAD}" width="${W-2*PAD}" height="${H-2*PAD}" fill="none" stroke="var(--line)" stroke-width="1"/>`;
+  // rótulos de região
+  svg += `<text class="rotulo-regiao" x="${(PAD+xCaroFim)/2}" y="${PAD-10}" text-anchor="middle">Caro</text>`;
+  svg += `<text class="rotulo-regiao" x="${(xCaroFim+xJustoFim)/2}" y="${PAD-10}" text-anchor="middle">Justo</text>`;
+  svg += `<text class="rotulo-regiao" x="${(xJustoFim+W-PAD)/2}" y="${PAD-10}" text-anchor="middle">Barato</text>`;
+  svg += `<text class="rotulo-eixo" x="${W/2}" y="${H-12}" text-anchor="middle">Mais barato (distância do preço teto) →</text>`;
+  svg += `<text class="rotulo-eixo" x="${16}" y="${H/2}" text-anchor="middle" transform="rotate(-90 16 ${H/2})">↑ Mais qualidade</text>`;
+
+  pontos.forEach(p=>{
+    const x = escalaX(p.dist), y = escalaY(p.qualidade);
+    const cor = p.dist > LIMITE_PRECO ? 'var(--green)' : p.dist < -LIMITE_PRECO ? 'var(--red)' : 'var(--muted)';
+    svg += `<g class="ponto" data-ticker="${p.ticker}" data-dist="${p.dist.toFixed(1)}" `+
+      `data-qualidade="${p.qualidade.toFixed(0)}" data-preco="${p.preco}" data-teto="${p.teto.toFixed(2)}">`+
+      `<circle cx="${x}" cy="${y}" r="7" fill="${cor}" fill-opacity="0.85"/>`+
+      `</g>`;
+  });
+  svg += `</svg>`;
+
+  wrap.innerHTML = svg + '<div class="tooltip-matriz" id="tooltipMatriz"></div>';
+  ligarTooltips();
+}
+
+function ligarTooltips(){
+  const tip = document.getElementById('tooltipMatriz');
+  document.querySelectorAll('.ponto').forEach(g=>{
+    g.addEventListener('mousemove', e=>{
+      const d = g.dataset;
+      tip.innerHTML = `<b>${d.ticker}</b>`+
+        `Preço atual: ${BRL(parseFloat(d.preco))}<br>`+
+        `Melhor teto: ${BRL(parseFloat(d.teto))}<br>`+
+        `Distância: <span class="${parseFloat(d.dist)>=0?'pos':'neg'}">${d.dist}%</span><br>`+
+        `Qualidade: ${d.qualidade}/100`;
+      tip.style.display = 'block';
+      const wrap = document.getElementById('matrizWrap').getBoundingClientRect();
+      tip.style.left = (e.clientX - wrap.left + 14) + 'px';
+      tip.style.top = (e.clientY - wrap.top + 14) + 'px';
+    });
+    g.addEventListener('mouseleave', ()=>{ tip.style.display = 'none'; });
+  });
+}
+
+carregarCarteiras();
+</script>
+</body>
+</html>

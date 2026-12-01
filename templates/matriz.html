@@ -120,14 +120,22 @@
 </header>
 
 <div class="wrap">
-  <div class="group-label">A Matriz (Ações)</div>
+  <div class="group-label">A Matriz (Ações e FII)</div>
   <p class="intro">
-    Cada ponto é uma ação sua: pra cima, melhor a <b>qualidade</b> (ROE + crescimento de lucro +
-    consistência de dividendos); pra direita, mais <b>barata</b> frente ao preço teto do método
-    escolhido abaixo. Só ações por enquanto — FII, Tesouro Direto e Caixa não têm os mesmos
-    indicadores de qualidade, então ficam de fora dessa visão por ora.
+    Cada ponto é um ativo seu: pra cima, melhor a <b>qualidade</b> — em ação, ROE + crescimento
+    de lucro + consistência de dividendos; em FII, crescimento do dividend yield + consistência
+    (FII não tem ROE/lucro, então a fórmula muda por classe). Pra direita, mais <b>barato</b>
+    frente ao preço teto do método escolhido abaixo. Tesouro Direto e Caixa continuam de fora —
+    não têm indicador de qualidade nenhum pra usar aqui.
   </p>
   <div class="filtros">
+    <label class="ctx-label">Classe
+      <select id="selClasseMatriz" onchange="mudarMetodoMatriz()">
+        <option value="">Ações + FII</option>
+        <option value="acao">Só ações</option>
+        <option value="fii">Só FII</option>
+      </select>
+    </label>
     <label class="ctx-label">Método de preço teto
       <select id="selMetodoTeto" onchange="mudarMetodoMatriz()"></select>
     </label>
@@ -216,7 +224,9 @@ async function load(){
 // aba Preço Teto — ver templates/preco_teto.html, tetosDoAtivo() — copiado aqui pra calcular
 // o eixo "preço"; não existe endpoint próprio, os dois lêem a mesma /preco-teto)
 function isFII(classe){ return (classe||'').toLowerCase().includes('fii'); }
+function isFIIDePapel(classe, segmento){ return isFII(classe) && (segmento||'').trim().toLowerCase()==='papel'; }
 function yieldPadrao(classe){ return isFII(classe) ? 12 : 6; }
+function fatorAgioPadrao(classe, segmento){ return isFIIDePapel(classe, segmento) ? 0.95 : 1; }
 function tetoBazin(dados, classe){
   const div12 = dados.dividendos_12m || 0;
   const yield_ = dados.yield_minimo != null ? dados.yield_minimo : yieldPadrao(classe);
@@ -254,30 +264,58 @@ function tetoGraham(dados){
   if(lpa <= 0 || vpa <= 0) return null;
   return Math.sqrt(22.5*lpa*vpa) * (1 - (dados.margem_seguranca||0)/100);
 }
-// Métodos de preço teto que fazem sentido pra AÇÃO (Patrimonial e IPCA+ são pensados pra FII,
-// ficam de fora aqui). O usuário escolhe um fixo no seletor — a matriz não decide mais sozinha
+function tetoPatrimonial(dados, classe, segmento){
+  const vpa = dados.vpa || 0;
+  if(vpa <= 0) return null;
+  const fatorAgio = dados.fator_agio != null ? dados.fator_agio : fatorAgioPadrao(classe, segmento);
+  return vpa * fatorAgio;
+}
+function tetoIpcaFii(dados){
+  const vpa = dados.vpa || 0, anos = dados.anos || 0;
+  if(vpa <= 0 || anos <= 0) return null;
+  const taxaNominal = (1+(dados.taxa_real||0)/100)*(1+(dados.ipca_12m||0)/100) - 1;
+  const taxaExigida = taxaNominal*(1-(dados.ir_resgate!=null?dados.ir_resgate:15)/100) + (dados.premio_risco!=null?dados.premio_risco:1)/100;
+  if(taxaExigida <= 0) return null;
+  const valorFuturo = vpa*Math.pow(1+(dados.ipca_12m||0)/100,anos) + (dados.dividendo_anual||0)*anos;
+  return valorFuturo / Math.pow(1+taxaExigida, anos);
+}
+// Cada método marca em 'classes' pra quais classes ele faz sentido (usado só pra montar o
+// seletor — a conta em si já devolve null sozinha pro ativo errado, ex.: Graham precisa de
+// LPA, que FII não tem). O usuário escolhe um método fixo — a matriz não decide mais sozinha
 // qual é "o melhor" entre eles, é intencional poder comparar o gráfico método a método.
 const METODOS_MATRIZ = {
-  bazin: {nome:'Bazin', desc:'Dividendos 12m ÷ yield mínimo.', calc:a=>tetoBazin(a.premissas.bazin||{}, a.classe)},
-  barsi: {nome:'Barsi', desc:'Média anual de dividendos (60m) ÷ yield mínimo.', calc:a=>tetoBarsi(a.premissas.barsi||{}, a.classe)},
-  fluxo_descontado: {nome:'Fluxo Descontado', desc:'LPA projetado 1 ano à frente, descontado pela taxa exigida menos a perpetuidade.', calc:a=>tetoFluxoDescontado(a.premissas.fluxo_descontado||{})},
-  cresc5: {nome:'Crescimento Histórico', desc:'Dividendo projetado pelo crescimento médio do lucro (5a) ÷ yield mínimo.', calc:a=>tetoCrescimentoHistorico(a.premissas.cresc5||{})},
-  graham: {nome:'Graham', desc:'Raiz de 22,5 × LPA × VPA.', calc:a=>tetoGraham(a.premissas.graham||{})},
+  bazin: {nome:'Bazin', desc:'Dividendos 12m ÷ yield mínimo.', classes:['acao','fii'],
+          calc:a=>tetoBazin(a.premissas.bazin||{}, a.classe)},
+  barsi: {nome:'Barsi', desc:'Média anual de dividendos (60m) ÷ yield mínimo.', classes:['acao','fii'],
+          calc:a=>tetoBarsi(a.premissas.barsi||{}, a.classe)},
+  fluxo_descontado: {nome:'Fluxo Descontado', desc:'Lucro (ação) ou dividendo (FII) projetado 1 ano à frente, descontado pela taxa exigida menos a perpetuidade.', classes:['acao','fii'],
+          calc:a=>tetoFluxoDescontado(a.premissas.fluxo_descontado||{})},
+  cresc5: {nome:'Crescimento Histórico', desc:'Dividendo projetado pelo crescimento médio do lucro (5a, só ação) ÷ yield mínimo.', classes:['acao','fii'],
+          calc:a=>tetoCrescimentoHistorico(a.premissas.cresc5||{})},
+  graham: {nome:'Graham', desc:'Raiz de 22,5 × LPA × VPA — só ação (precisa de lucro).', classes:['acao'],
+          calc:a=>tetoGraham(a.premissas.graham||{})},
+  patrimonial: {nome:'Teto Patrimonial', desc:'VPA × fator de ágio — só FII.', classes:['fii'],
+          calc:a=>tetoPatrimonial(a.premissas.patrimonial||{}, a.classe, a.segmento)},
+  ipca_fii: {nome:'IPCA+ (FII)', desc:'Gordon ajustado com a NTN-B mais curta como benchmark — só FII.', classes:['fii'],
+          calc:a=>tetoIpcaFii(a.premissas.ipca_fii||{})},
 };
+function classeAtivo(a){ return isFII(a.classe) ? 'fii' : 'acao'; }
 let METODO_MATRIZ = localStorage.getItem('metodoMatriz') || 'bazin';
 if(!METODOS_MATRIZ[METODO_MATRIZ]) METODO_MATRIZ = 'bazin';
 
 function popularSelMetodo(){
   const sel = document.getElementById('selMetodoTeto');
-  if(sel.options.length) return;  // só monta uma vez
-  sel.innerHTML = Object.entries(METODOS_MATRIZ).map(([k,v])=>`<option value="${k}">${v.nome}</option>`).join('');
+  const filtroClasse = document.getElementById('selClasseMatriz').value;
+  const opcoes = Object.entries(METODOS_MATRIZ).filter(([,v])=>!filtroClasse || v.classes.includes(filtroClasse));
+  const anterior = sel.value || METODO_MATRIZ;
+  sel.innerHTML = opcoes.map(([k,v])=>`<option value="${k}">${v.nome}</option>`).join('');
+  METODO_MATRIZ = opcoes.find(([k])=>k===anterior) ? anterior : opcoes[0][0];
   sel.value = METODO_MATRIZ;
   document.getElementById('descMetodoMatriz').textContent = METODOS_MATRIZ[METODO_MATRIZ].desc;
 }
 function mudarMetodoMatriz(){
-  METODO_MATRIZ = document.getElementById('selMetodoTeto').value;
+  popularSelMetodo();
   localStorage.setItem('metodoMatriz', METODO_MATRIZ);
-  document.getElementById('descMetodoMatriz').textContent = METODOS_MATRIZ[METODO_MATRIZ].desc;
   renderMatriz();
 }
 function tetoDoMetodoEscolhido(a){
@@ -288,12 +326,15 @@ function distanciaPreco(teto, precoAtual){
   return (teto - precoAtual) / precoAtual * 100;
 }
 
-// Eixo "qualidade" — 0 a 100, reaproveitando dados já buscados no Investidor10 (ficam salvos
-// nas premissas do Fluxo Descontado e do Crescimento Histórico, mesmo sem o usuário ter
-// calculado o teto por esses métodos): ROE (0% a 25% vira 0 a 100 pontos) e crescimento de
-// lucro dos últimos 5 anos (-10% a 25% vira 0 a 100 pontos) — média dos que existirem, +10 de
-// bônus se pagou dividendo todo ano nos últimos 5 (sem interrupção). Simplificação proposital
-// (não é um score de mercado "oficial"), mas transparente — dá pra ver exatamente de onde vem.
+// Eixo "qualidade" — 0 a 100, reaproveitando dados já buscados no Investidor10. A fórmula
+// MUDA por classe, porque os indicadores disponíveis são diferentes:
+//  - Ação: ROE (0-25% → 0-100 pontos) + crescimento de lucro 5a (-10% a 25% → 0-100 pontos).
+//  - FII: não tem ROE/lucro — usa crescimento do próprio Dividend Yield 5a como proxy de
+//    "a distribuição está numa tendência de alta ou de queda" (-10% a 15%, banda mais
+//    estreita porque FII costuma crescer dividendo mais devagar que lucro de ação).
+// Nos dois casos: +10 de bônus se pagou/distribuiu todo ano nos últimos 5 sem interrupção.
+// Simplificação proposital (não é um score de mercado "oficial"), mas transparente — dá pra
+// ver exatamente de onde vem cada ponto.
 function normalizar(v, min, max){
   const c = Math.max(min, Math.min(max, v));
   return (c-min)/(max-min)*100;
@@ -302,8 +343,12 @@ function qualidadeAtivo(a){
   const fd = a.premissas.fluxo_descontado || {};
   const c5 = a.premissas.cresc5 || {};
   const partes = [];
-  if(fd.roe) partes.push(normalizar(fd.roe, 0, 25));
-  if(c5.crescimento_lucro != null && c5.crescimento_lucro !== 0) partes.push(normalizar(c5.crescimento_lucro, -10, 25));
+  if(classeAtivo(a)==='fii'){
+    if(c5.crescimento_dividendo != null && c5.crescimento_dividendo !== 0) partes.push(normalizar(c5.crescimento_dividendo, -10, 15));
+  } else {
+    if(fd.roe) partes.push(normalizar(fd.roe, 0, 25));
+    if(c5.crescimento_lucro != null && c5.crescimento_lucro !== 0) partes.push(normalizar(c5.crescimento_lucro, -10, 25));
+  }
   if(!partes.length) return null;
   const media = partes.reduce((s,v)=>s+v,0) / partes.length;
   const bonus = c5.dividendos_consistentes ? 10 : 0;
@@ -320,7 +365,13 @@ function renderMatriz(){
   const wrap = document.getElementById('matrizWrap');
   const status = document.getElementById('statusMatriz');
   const avisoEl = document.getElementById('avisoDados');
-  const ativos = (DATA.ativos||[]).filter(a=>!a.oculto && a.classe==='Ação');
+  const filtroClasse = document.getElementById('selClasseMatriz').value;
+  const ativos = (DATA.ativos||[]).filter(a=>{
+    if(a.oculto) return false;
+    const classe = classeAtivo(a);
+    if(a.classe!=='Ação' && !isFII(a.classe)) return false;  // só ação/FII nessa visão
+    return !filtroClasse || filtroClasse===classe;
+  });
 
   const pontos = [];
   const semDado = [];
@@ -332,14 +383,14 @@ function renderMatriz(){
     pontos.push({ticker:a.ticker, preco:a.preco, teto, dist, qualidade});
   });
 
-  status.textContent = `${pontos.length} ação${pontos.length===1?'':'ões'} no gráfico`;
+  status.textContent = `${pontos.length} ativo${pontos.length===1?'':'s'} no gráfico`;
   if(semDado.length){
     avisoEl.style.display = '';
-    avisoEl.textContent = `⚠ ${semDado.length} ação${semDado.length===1?'':'ões'} sem dado suficiente `+
-      `(falta preencher o método "${METODOS_MATRIZ[METODO_MATRIZ].nome}" na aba Preço Teto, ou `+
-      `ROE/crescimento de lucro do Investidor10) — não ${semDado.length===1?'aparece':'aparecem'}: `+
+    avisoEl.textContent = `⚠ ${semDado.length} ativo${semDado.length===1?'':'s'} sem dado suficiente `+
+      `(falta preencher o método "${METODOS_MATRIZ[METODO_MATRIZ].nome}" na aba Preço Teto pra esse `+
+      `ativo, ou os indicadores de qualidade do Investidor10) — não ${semDado.length===1?'aparece':'aparecem'}: `+
       `${semDado.join(', ')}. Preencha na aba Preço Teto (botão 🔄 de cada ativo, ou "⚡ Calcular tudo") `+
-      `ou troque o método acima.`;
+      `ou troque o método/classe acima.`;
   } else {
     avisoEl.style.display = 'none';
   }

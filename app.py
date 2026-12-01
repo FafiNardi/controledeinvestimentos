@@ -663,7 +663,7 @@ def fetch_investidor10_historico(ticker: str) -> dict:
     ativo (aparece no link de 'seguir ativo' da própria página, não é o ticker), a segunda
     pra pegar o histórico de verdade num endpoint interno que a página usa pros gráficos."""
     t = ticker.strip().lower()
-    out = {"crescimento_lucro": None, "crescimento_roe": None,
+    out = {"crescimento_lucro": None, "crescimento_roe": None, "crescimento_dividendo": None,
            "dividendos_consistentes": None, "erro": None}
     for tipo in ("acoes", "fiis"):
         try:
@@ -704,10 +704,15 @@ def fetch_investidor10_historico(ticker: str) -> dict:
             out["crescimento_lucro"] = media_crescimento(lpa)
             out["crescimento_roe"] = media_crescimento(roe)
             out["dividendos_consistentes"] = bool(dy) and len(dy) >= 5 and all(v > 0 for v in dy)
+            # FII não tem LPA/ROE (não existe "lucro por cota" nesse sentido) — o crescimento
+            # do próprio Dividend Yield ano a ano serve de proxy de qualidade pra classe:
+            # não é "quanto cresceu o dividendo em R$" (isso mexe com o preço da cota
+            # também), é "a distribuição está numa tendência de alta ou de queda".
+            out["crescimento_dividendo"] = media_crescimento(dy)
             return out
         except Exception as e:  # noqa: BLE001
             out["erro"] = str(e)
-    if out["crescimento_lucro"] is None and out["crescimento_roe"] is None:
+    if out["crescimento_lucro"] is None and out["crescimento_roe"] is None and out["crescimento_dividendo"] is None:
         out["erro"] = out["erro"] or "histórico não encontrado no Investidor10"
     return out
 

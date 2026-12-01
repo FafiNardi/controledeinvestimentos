@@ -919,9 +919,10 @@ async function buscarDadosParaAsset(a, onStatus){
     try{
       const rh = await fetch('/api/investidor10-historico/'+encodeURIComponent(a.ticker));
       const dh = await rh.json();
-      if(dh.crescimento_lucro!=null || dh.crescimento_roe!=null){
+      if(dh.crescimento_lucro!=null || dh.crescimento_roe!=null || dh.crescimento_dividendo!=null){
         const cresc5 = {...(a.premissas.cresc5||{}), dividendos_12m:d.dividendos_12m||0,
           crescimento_lucro:dh.crescimento_lucro||0, crescimento_roe:dh.crescimento_roe,
+          crescimento_dividendo:dh.crescimento_dividendo,
           dividendos_consistentes: dh.dividendos_consistentes ? 1 : 0};
         a.premissas.cresc5 = cresc5;
         await fetch('/api/preco-teto',{method:'POST',headers:{'Content-Type':'application/json'},

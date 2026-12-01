@@ -188,6 +188,11 @@
       <option value="">Todas</option>
     </select>
   </label>
+  <label>Segmento:
+    <select id="filtroSegmento" onchange="renderRows()">
+      <option value="">Todos</option>
+    </select>
+  </label>
   <span id="filtroInfo" class="muted"></span>
   <button class="ghost" id="btnCopiarRent" onclick="copiarDaRentabilidade()" style="margin-left:auto"
     title="Traz pra cá os ativos já cadastrados na Rentabilidade dessa carteira">📈→⚖️ Copiar da Rentabilidade</button>
@@ -271,7 +276,8 @@ function classeInteira(classe){ return CLASSES_INTEIRAS.has(classe); }
 const SEGMENTOS = ["", "Agrícola", "Bancos", "Celulose", "Construtora", "Elétrica",
   "Fdo. de Inv.", "Financeira", "Fundo de Fundos", "Híbrido", "Imóveis", "Lajes Corp.",
   "Logística", "Mineração", "Outro", "Papel", "Petróleo", "Renda Fixa", "Saneamento",
-  "Seguradora", "Shopping", "Siderurgia", "Telecomunicação", "Tesouro Direto"];
+  "Seguradora", "Shopping", "Siderurgia", "Telecomunicação", "Tesouro Direto",
+  "Tesouro IPCA+ Curto", "Tesouro IPCA+ Longo", "Tesouro Prefixado"];
 
 let MOEDA = 'BRL';
 const BRL = v => (MOEDA==='USD'?'US$ ':'R$ ') + (v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -397,6 +403,13 @@ function popularFiltroClasse(){
   const classes = [...new Set(STATE.assets.map(a=>a.classe).filter(Boolean))].sort();
   sel.innerHTML = '<option value="">Todas</option>' +
     classes.map(c=>`<option ${c===atual?'selected':''}>${c}</option>`).join('');
+  // mesmo esquema pro Segmento — permite somar "Tenho/Falta" de um grupo dentro da classe
+  // (ex.: Tesouro IPCA+ Longo vs Curto), já que o % ideal continua sendo por linha/título
+  const selSeg = document.getElementById('filtroSegmento');
+  const atualSeg = selSeg.value;
+  const segs = [...new Set(STATE.assets.map(a=>a.segmento).filter(Boolean))].sort();
+  selSeg.innerHTML = '<option value="">Todos</option>' +
+    segs.map(s=>`<option ${s===atualSeg?'selected':''}>${s}</option>`).join('');
 }
 
 function renderStats(){
@@ -414,7 +427,8 @@ function limparOrdem(){ SORT={field:null,dir:1}; renderRows(); }
 
 function viewAssets(){
   const fc = document.getElementById('filtroClasse').value;
-  let arr = STATE.assets.filter(a => !fc || a.classe === fc);
+  const fs = document.getElementById('filtroSegmento').value;
+  let arr = STATE.assets.filter(a => (!fc || a.classe === fc) && (!fs || a.segmento === fs));
   if(SORT.field){
     const f = SORT.field;
     arr = [...arr].sort((a,b)=>{
@@ -441,7 +455,12 @@ function renderRows(){
     label.innerHTML = base + (SORT.field===th.dataset.sort
       ? ` <span class="arr">${SORT.dir>0?'▲':'▼'}</span>` : '');
   });
-  document.getElementById('filtroInfo').textContent = `${dados.length} de ${STATE.assets.length} ativos`;
+  // além da contagem, mostra quanto a visão filtrada pesa no total da carteira — é o número
+  // que interessa pra conferir divisões dentro de uma classe (ex.: IPCA+ longo vs curto)
+  const pesoVisao = dados.reduce((s,a)=>s+(a.pct_tenho||0),0);
+  const filtrando = document.getElementById('filtroClasse').value || document.getElementById('filtroSegmento').value;
+  document.getElementById('filtroInfo').textContent = `${dados.length} de ${STATE.assets.length} ativos`
+    + (filtrando && dados.length ? ` · ${fmtPct(pesoVisao)} da carteira` : '');
   // Soma de "Tenho R$"/"Falta R$" da visão atual (respeita o filtro de Classe) — dá uma
   // visão rápida de quanto está investido (e quanto falta aportar) na classe selecionada,
   // sem precisar somar linha por linha na mão.

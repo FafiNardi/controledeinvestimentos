@@ -184,7 +184,7 @@
 
 <div class="toolbar">
   <label>Classe:
-    <select id="filtroClasse" onchange="renderRows()">
+    <select id="filtroClasse" onchange="mudarFiltroClasse()">
       <option value="">Todas</option>
     </select>
   </label>
@@ -403,13 +403,27 @@ function popularFiltroClasse(){
   const classes = [...new Set(STATE.assets.map(a=>a.classe).filter(Boolean))].sort();
   sel.innerHTML = '<option value="">Todas</option>' +
     classes.map(c=>`<option ${c===atual?'selected':''}>${c}</option>`).join('');
-  // mesmo esquema pro Segmento — permite somar "Tenho/Falta" de um grupo dentro da classe
-  // (ex.: Tesouro IPCA+ Longo vs Curto), já que o % ideal continua sendo por linha/título
+  popularFiltroSegmento();
+}
+// Lista de Segmento restrita à Classe selecionada — sem isso, um segmento de outra classe
+// (ex.: "Tesouro Direto", de antes dos ativos serem reclassificados pros segmentos novos de
+// Tesouro) ficava selecionável mesmo filtrando só Renda Fixa, e escolher ele dava uma tabela
+// vazia (nenhum ativo DESSA classe tem mais esse segmento) — confuso, parecia bug de filtro.
+function popularFiltroSegmento(){
   const selSeg = document.getElementById('filtroSegmento');
   const atualSeg = selSeg.value;
-  const segs = [...new Set(STATE.assets.map(a=>a.segmento).filter(Boolean))].sort();
+  const classeAtual = document.getElementById('filtroClasse').value;
+  const base = classeAtual ? STATE.assets.filter(a=>a.classe===classeAtual) : STATE.assets;
+  const segs = [...new Set(base.map(a=>a.segmento).filter(Boolean))].sort();
   selSeg.innerHTML = '<option value="">Todos</option>' +
     segs.map(s=>`<option ${s===atualSeg?'selected':''}>${s}</option>`).join('');
+  // se o segmento marcado não existe mais nessa classe (sumiu da lista), volta pra "Todos"
+  // em vez de ficar preso num valor que não aparece em nenhum <option>
+  if(atualSeg && !segs.includes(atualSeg)) selSeg.value = '';
+}
+function mudarFiltroClasse(){
+  popularFiltroSegmento();
+  renderRows();
 }
 
 function renderStats(){

@@ -107,9 +107,10 @@
   /* Renda passiva gerada: as 4 caixas (média, total, salário mínimo, renda IBGE) do mesmo
      tamanho — sem isso, as que têm um input embutido (salário/renda) ficavam mais largas
      que as outras por causa do próprio conteúdo. */
-  .renda-stats{flex-wrap:wrap}
-  .renda-stats .stat{flex:1;min-width:190px}
+  .renda-stats{display:grid;grid-template-columns:repeat(4,1fr)}
+  .renda-stats .stat{min-width:0}
   .renda-stats .stat .k{white-space:normal}
+  @media(max-width:820px){.renda-stats{grid-template-columns:repeat(2,1fr)}}
   #stats .stat:nth-child(2){background:none;border:0;padding:0 20px 0 0;min-width:0;align-self:center}
   #stats .stat:nth-child(2) .k{display:none}
   #stats .stat:nth-child(2) .v{font-size:13px;font-weight:700;padding:6px 12px;border-radius:999px;margin-top:0}
@@ -390,6 +391,20 @@
       <select id="selAnoDiv" onchange="renderCharts()" style="font-size:11px;padding:3px 6px"></select>
     </h3>
     <div class="chart-wrap"><canvas id="chDiv"></canvas></div>
+  </div>
+  <div class="chartbox">
+    <h3 style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      <span>Minha renda mensal x Salário Mínimo x Renda de Referência</span>
+      <span style="display:flex;gap:6px">
+        <select id="selModoRendaComp" onchange="renderCharts()" style="font-size:11px;padding:3px 6px">
+          <option value="ano">Por ano</option>
+          <option value="acum">Acumulado (todos os anos)</option>
+        </select>
+        <select id="selAnoRendaComp" onchange="renderCharts()" style="font-size:11px;padding:3px 6px"></select>
+      </span>
+    </h3>
+    <div class="chart-wrap"><canvas id="chRendaComp"></canvas></div>
+    <div class="muted" id="rendaCompLegenda" style="font-size:11px;margin-top:8px;line-height:1.5"></div>
   </div>
 </div>
 
@@ -1171,6 +1186,7 @@ function render(){
   popularSeletorAno('selAnoGer', false);
   popularSeletorAno('selAnoRet', false);
   popularSeletorAno('selAnoAcum', false);
+  popularSeletorAno('selAnoRendaComp', false);
   renderMes(); renderStats(); renderResumo(); renderCharts(); renderListaAtivosHist();
   if(ABA==='proventos') renderProventosClasse();
 }
@@ -1679,6 +1695,60 @@ function renderCharts(){
   if(document.activeElement!==si){ si.value = sm ? BRL(sm) : ''; }
   si.disabled = !EDIT;
   document.getElementById('salarioMinAno').textContent = ANO;
+  // 5. Minha renda mensal x Salário Mínimo x Renda de Referência — dois modos:
+  //  "ano": barra de cada mês do ano escolhido (colorida pelo patamar que atingiu) + 2 linhas
+  //         tracejadas com o salário mínimo e a renda de referência vigentes naquele ano;
+  //  "acum": 1 ponto por ano (média mensal do ano) comparado com o salário mínimo/renda de
+  //          referência vigentes em cada ano — mostra a tendência entre anos e deixa visível
+  //          quando a linha azul (minha renda) cruza cada referência.
+  const rrefDoAno = a => { const v = rrefMapa[String(a)]; return v !== undefined ? v : rrefPadrao; };
+  const smDoAno = a => { const v = smMapa[String(a)]; return v !== undefined ? v : smPadrao; };
+  const modoRendaComp = document.getElementById('selModoRendaComp').value;
+  document.getElementById('selAnoRendaComp').style.display = modoRendaComp === 'acum' ? 'none' : '';
+  if(modoRendaComp === 'acum'){
+    const anosComDado = [...DATA.anos].sort((a,b)=>a-b);
+    const mediasPorAno = anosComDado.map(a=>{
+      const ms = MESES.map((_,i)=>mesData(a,i+1)).filter(m=>m&&m.tem_dado);
+      return ms.length ? ms.reduce((s,m)=>s+m.geracao_total,0)/ms.length : 0;
+    });
+    mkChart('chRendaComp',{type:'line',data:{labels:anosComDado,datasets:[
+      {label:'Minha renda mensal (média do ano)',data:mediasPorAno,borderColor:'#3b82f6',
+        backgroundColor:'rgba(59,130,246,.12)',fill:true,tension:.25,pointRadius:3},
+      {label:'Salário mínimo',data:anosComDado.map(smDoAno),borderColor:'#f59e0b',
+        borderDash:[5,4],pointRadius:0,tension:0},
+      {label:'Renda de referência (IBGE)',data:anosComDado.map(rrefDoAno),borderColor:'#a855f7',
+        borderDash:[5,4],pointRadius:0,tension:0}]},
+      options:{maintainAspectRatio:false, plugins:{legend:{labels:{color:'#8a9bb0'}},
+          tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${fmtMoedaChart(ctx.parsed.y)}`}}},
+        scales:{x:{grid:GRID,ticks:TICKS},
+          y:{grid:GRID,ticks:{...TICKS,callback:fmtMoedaChart}}}}});
+    document.getElementById('rendaCompLegenda').innerHTML =
+      'Cada ponto azul é a média mensal de geração de caixa + proventos daquele ano. ' +
+      'Quando a linha azul cruza a linha laranja tracejada, sua renda passiva já supera ' +
+      '1 salário mínimo por mês naquele ano; quando cruza a roxa tracejada, supera a renda ' +
+      'de referência do IBGE.';
+  } else {
+    const anoRendaComp = parseInt(document.getElementById('selAnoRendaComp').value) || ANO;
+    const gerMensal = MESES.map((_,i)=>{const m=mesData(anoRendaComp,i+1);return m&&m.tem_dado?m.geracao_total:null;});
+    const smAno = smDoAno(anoRendaComp), rrefAno = rrefDoAno(anoRendaComp);
+    mkChart('chRendaComp',{type:'bar',data:{labels:MESES,datasets:[
+      {type:'bar',label:'Geração de caixa + proventos',data:gerMensal,
+        backgroundColor:gerMensal.map(v=>v==null?'transparent':
+          (rrefAno && v>=rrefAno?'rgba(34,197,94,.75)':(smAno && v>=smAno?'rgba(245,158,11,.75)':'rgba(59,130,246,.75)')))},
+      {type:'line',label:'Salário mínimo',data:MESES.map(()=>smAno||null),borderColor:'#f59e0b',
+        borderDash:[5,4],pointRadius:0,tension:0},
+      {type:'line',label:'Renda de referência (IBGE)',data:MESES.map(()=>rrefAno||null),borderColor:'#a855f7',
+        borderDash:[5,4],pointRadius:0,tension:0}]},
+      options:{maintainAspectRatio:false, plugins:{legend:{labels:{color:'#8a9bb0'}},
+          tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${fmtMoedaChart(ctx.parsed.y)}`}}},
+        scales:{x:{grid:GRID,ticks:TICKS},
+          y:{grid:GRID,ticks:{...TICKS,callback:fmtMoedaChart}}}}});
+    document.getElementById('rendaCompLegenda').innerHTML =
+      `Barra verde = mês em que a renda passiva superou a renda de referência do IBGE; ` +
+      `laranja = superou o salário mínimo mas não a renda de referência; azul = abaixo do ` +
+      `salário mínimo. As linhas tracejadas mostram os valores de ${anoRendaComp} ` +
+      `(salário mínimo: ${smAno?BRL(smAno):'—'}, renda de referência: ${rrefAno?BRL(rrefAno):'—'}).`;
+  }
 }
 
 // Lista com todos os ativos que a carteira já teve (mesmo os que já foram encerrados/vendidos),

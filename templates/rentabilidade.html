@@ -1731,6 +1731,8 @@ function renderCharts(){
     const anoRendaComp = parseInt(document.getElementById('selAnoRendaComp').value) || ANO;
     const gerMensal = MESES.map((_,i)=>{const m=mesData(anoRendaComp,i+1);return m&&m.tem_dado?m.geracao_total:null;});
     const smAno = smDoAno(anoRendaComp), rrefAno = rrefDoAno(anoRendaComp);
+    const valoresGer = gerMensal.filter(v=>v!=null);
+    const mediaAno = valoresGer.length ? valoresGer.reduce((s,v)=>s+v,0)/valoresGer.length : 0;
     mkChart('chRendaComp',{type:'bar',data:{labels:MESES,datasets:[
       {type:'bar',label:'Geração de caixa + proventos',data:gerMensal,
         backgroundColor:gerMensal.map(v=>v==null?'transparent':
@@ -1738,7 +1740,9 @@ function renderCharts(){
       {type:'line',label:'Salário mínimo',data:MESES.map(()=>smAno||null),borderColor:'#f59e0b',
         borderDash:[5,4],pointRadius:0,tension:0},
       {type:'line',label:'Renda de referência (IBGE)',data:MESES.map(()=>rrefAno||null),borderColor:'#a855f7',
-        borderDash:[5,4],pointRadius:0,tension:0}]},
+        borderDash:[5,4],pointRadius:0,tension:0},
+      {type:'line',label:'Minha renda média mensal',data:MESES.map(()=>mediaAno||null),borderColor:'#22d3ee',
+        borderDash:[2,3],pointRadius:0,tension:0}]},
       options:{maintainAspectRatio:false, plugins:{legend:{labels:{color:'#8a9bb0'}},
           tooltip:{callbacks:{label:ctx=>`${ctx.dataset.label}: ${fmtMoedaChart(ctx.parsed.y)}`}}},
         scales:{x:{grid:GRID,ticks:TICKS},
@@ -1746,8 +1750,10 @@ function renderCharts(){
     document.getElementById('rendaCompLegenda').innerHTML =
       `Barra verde = mês em que a renda passiva superou a renda de referência do IBGE; ` +
       `laranja = superou o salário mínimo mas não a renda de referência; azul = abaixo do ` +
-      `salário mínimo. As linhas tracejadas mostram os valores de ${anoRendaComp} ` +
-      `(salário mínimo: ${smAno?BRL(smAno):'—'}, renda de referência: ${rrefAno?BRL(rrefAno):'—'}).`;
+      `salário mínimo. A linha ciã pontilhada é a sua média mensal em ${anoRendaComp} ` +
+      `(${mediaAno?BRL(mediaAno):'—'}); as outras duas linhas tracejadas mostram o ` +
+      `salário mínimo (${smAno?BRL(smAno):'—'}) e a renda de referência (${rrefAno?BRL(rrefAno):'—'}) ` +
+      `vigentes naquele ano — compare a altura das três para ver a que distância sua renda está de cada uma.`;
   }
 }
 

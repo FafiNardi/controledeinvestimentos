@@ -505,7 +505,7 @@ function renderRows(){
       <td class="pct-cell"><input type="text" class="pct-inp" value="${a.pct_ideal?fmtPct(a.pct_ideal):''}" ${dis} onfocus="this.select()" onchange="upd(${a.id},'pct_ideal',Math.min(100,Math.max(0,smartNum(this.value))))"></td>
       <td>${NUM(a.pct_tenho)}%</td>
       <td>${BRL(a.quero)}</td>
-      <td class="${a.falta>=0?'':'neg'}">${BRL(a.falta)}</td>
+      <td class="${a.pct_ideal?(a.falta>=0?'':'neg'):'muted'}">${a.pct_ideal?BRL(a.falta):'N/A'}</td>
       <td><span class="badge ${buy?'buy':'wait'}">${a.decisao}</span></td>
       <td>${buy && a.qtd_cotas>0 ? '<b>'+a.qtd_cotas+'</b>' : '—'}</td>
       <td>${EDIT?`<button class="del" onclick="del(${a.id})">×</button>`:''}</td>
@@ -696,7 +696,7 @@ function atualizarColunasCalculadas(){
     if(tds[10]) tds[10].textContent = BRL(a.tenho);
     if(tds[12]) tds[12].textContent = NUM(a.pct_tenho)+'%';
     if(tds[13]) tds[13].textContent = BRL(a.quero);
-    if(tds[14]){ tds[14].className = a.falta>=0?'':'neg'; tds[14].textContent = BRL(a.falta); }
+    if(tds[14]){ tds[14].className = a.pct_ideal?(a.falta>=0?'':'neg'):'muted'; tds[14].textContent = a.pct_ideal?BRL(a.falta):'N/A'; }
     if(tds[15]){ const buy = a.decisao==='Comprar'; tds[15].innerHTML = `<span class="badge ${buy?'buy':'wait'}">${a.decisao}</span>`; }
     if(tds[16]){ const buy = a.decisao==='Comprar'; tds[16].innerHTML = buy && a.qtd_cotas>0 ? '<b>'+a.qtd_cotas+'</b>' : '—'; }
   });

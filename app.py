@@ -107,6 +107,8 @@ class Carteira(db.Model):
     carteira_ideal = db.Column(db.Float, default=0)
     renda_ref = db.Column(db.Float, default=3457)   # legado: valor padrão p/ anos sem valor próprio
     renda_ref_json = db.Column(db.Text, default="")  # {"2017": 1000, "2018": 1200, ...} - por ano
+    salario_minimo = db.Column(db.Float, default=0)   # legado: valor padrão p/ anos sem valor próprio
+    salario_minimo_json = db.Column(db.Text, default="")  # {"2017": 937, "2018": 954, ...} - por ano
     anos_json = db.Column(db.Text, default="")      # anos extras criados manualmente (ex.: "2017,2018")
     moeda = db.Column(db.String(3), default="BRL")  # BRL ou USD (só formatação de exibição)
     # prejuízo de renda variável (regime comum: ações+opções) vindo de ANTES do histórico
@@ -1411,6 +1413,18 @@ def api_config(cid):
             c.renda_ref_json = json.dumps(mapa)
         else:
             c.renda_ref = float(data["renda_ref"] or 0)
+    if "salario_minimo" in data:
+        if "ano" in data:
+            mapa = {}
+            if c.salario_minimo_json:
+                try:
+                    mapa = json.loads(c.salario_minimo_json)
+                except (TypeError, ValueError):
+                    mapa = {}
+            mapa[str(int(data["ano"]))] = float(data["salario_minimo"] or 0)
+            c.salario_minimo_json = json.dumps(mapa)
+        else:
+            c.salario_minimo = float(data["salario_minimo"] or 0)
     if data.get("moeda") in ("BRL", "USD"):
         c.moeda = data["moeda"]
     if data.get("nome"):
@@ -2073,8 +2087,15 @@ def api_rent(cid):
             renda_ref_por_ano = json.loads(c.renda_ref_json)
         except (TypeError, ValueError):
             renda_ref_por_ano = {}
+    salario_minimo_por_ano = {}
+    if c.salario_minimo_json:
+        try:
+            salario_minimo_por_ano = json.loads(c.salario_minimo_json)
+        except (TypeError, ValueError):
+            salario_minimo_por_ano = {}
     data["carteira"] = {"id": c.id, "nome": c.nome, "dono": c.dono.nome,
                         "renda_ref": c.renda_ref or 3457, "renda_ref_por_ano": renda_ref_por_ano,
+                        "salario_minimo": c.salario_minimo or 0, "salario_minimo_por_ano": salario_minimo_por_ano,
                         "moeda": c.moeda or "BRL"}
     data["anos_cfg"] = anos_cfg
     return jsonify(data)
@@ -3859,6 +3880,8 @@ def ensure_schema():
 
     add("carteira", "renda_ref", "renda_ref FLOAT DEFAULT 3457")
     add("carteira", "renda_ref_json", "renda_ref_json TEXT")
+    add("carteira", "salario_minimo", "salario_minimo FLOAT DEFAULT 0")
+    add("carteira", "salario_minimo_json", "salario_minimo_json TEXT")
     add("carteira", "anos_json", "anos_json TEXT")
     add("carteira", "moeda", "moeda VARCHAR(3) DEFAULT 'BRL'")
     add("rent_ativo", "is_caixa", "is_caixa INTEGER DEFAULT 0")

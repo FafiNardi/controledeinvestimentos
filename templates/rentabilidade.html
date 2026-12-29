@@ -104,6 +104,12 @@
   .ger-stats .stat{background:var(--panel2);flex:1;min-width:0;padding:8px 10px}
   .ger-stats .stat .k{white-space:normal;line-height:1.3}
   .ger-stats .stat .v{font-size:13.5px}
+  /* Renda passiva gerada: as 4 caixas (média, total, salário mínimo, renda IBGE) do mesmo
+     tamanho — sem isso, as que têm um input embutido (salário/renda) ficavam mais largas
+     que as outras por causa do próprio conteúdo. */
+  .renda-stats{flex-wrap:wrap}
+  .renda-stats .stat{flex:1;min-width:190px}
+  .renda-stats .stat .k{white-space:normal}
   #stats .stat:nth-child(2){background:none;border:0;padding:0 20px 0 0;min-width:0;align-self:center}
   #stats .stat:nth-child(2) .k{display:none}
   #stats .stat:nth-child(2) .v{font-size:13px;font-weight:700;padding:6px 12px;border-radius:999px;margin-top:0}
@@ -389,12 +395,15 @@
 
 <div class="wrap">
   <h3 style="color:var(--muted);margin:6px 0 8px">Renda passiva gerada</h3>
-  <div class="stats" style="padding:0 0 10px">
+  <div class="stats renda-stats" style="padding:0 0 10px">
     <div class="stat"><div class="k">Média mensal (ger. caixa + prov.)</div><div class="v" id="indMedia">—</div></div>
+    <div class="stat"><div class="k">Total no ano</div><div class="v" id="indTotal">—</div></div>
+    <div class="stat"><div class="k">Salário mínimo — <span id="salarioMinAno"></span>
+      <input id="salarioMin" style="width:100px;margin-left:6px" onfocus="this.select()" onchange="saveSalarioMin()"></div>
+      <div class="v" id="indPctSalario">—</div></div>
     <div class="stat"><div class="k">Renda de referência (IBGE) — <span id="rendaRefAno"></span>
       <input id="rendaRef" style="width:100px;margin-left:6px" onfocus="this.select()" onchange="saveRenda()"></div>
       <div class="v" id="indPct">—</div></div>
-    <div class="stat"><div class="k">Total no ano</div><div class="v" id="indTotal">—</div></div>
   </div>
 </div>
 
@@ -1655,13 +1664,21 @@ function renderCharts(){
   const rrefMapa = (DATA.carteira && DATA.carteira.renda_ref_por_ano) || {};
   const rrefPadrao = (DATA.carteira && DATA.carteira.renda_ref) || 3457;
   const rref = rrefMapa[String(ANO)] !== undefined ? rrefMapa[String(ANO)] : rrefPadrao;
+  const smMapa = (DATA.carteira && DATA.carteira.salario_minimo_por_ano) || {};
+  const smPadrao = (DATA.carteira && DATA.carteira.salario_minimo) || 0;
+  const sm = smMapa[String(ANO)] !== undefined ? smMapa[String(ANO)] : smPadrao;
   document.getElementById('indMedia').textContent = BRL(media);
   document.getElementById('indTotal').textContent = BRL(totalGer);
   document.getElementById('indPct').textContent = rref ? (media/rref*100).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+'%' : '—';
+  document.getElementById('indPctSalario').textContent = sm ? (media/sm*100).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+'%' : '—';
   const ri = document.getElementById('rendaRef');
   if(document.activeElement!==ri){ ri.value = rref ? BRL(rref) : ''; }
   ri.disabled = !EDIT;
   document.getElementById('rendaRefAno').textContent = ANO;
+  const si = document.getElementById('salarioMin');
+  if(document.activeElement!==si){ si.value = sm ? BRL(sm) : ''; }
+  si.disabled = !EDIT;
+  document.getElementById('salarioMinAno').textContent = ANO;
 }
 
 // Lista com todos os ativos que a carteira já teve (mesmo os que já foram encerrados/vendidos),
@@ -1773,6 +1790,12 @@ async function saveRenda(){
   const v = smartNum(document.getElementById('rendaRef').value);
   await fetch('/api/carteira/'+CID+'/config',{method:'POST',headers:{'Content-Type':'application/json'},
     body: JSON.stringify({renda_ref: v, ano: ANO})});
+  await load();
+}
+async function saveSalarioMin(){
+  const v = smartNum(document.getElementById('salarioMin').value);
+  await fetch('/api/carteira/'+CID+'/config',{method:'POST',headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({salario_minimo: v, ano: ANO})});
   await load();
 }
 async function setMoeda(nova){
